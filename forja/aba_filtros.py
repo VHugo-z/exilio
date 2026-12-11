@@ -320,13 +320,30 @@ class AbaFiltros(QWidget):
             nome_est = dict(F.ESTILOS).get(estilo, "")
             self.lb_titulo.setText(f"NeverSink · {nome}" + (f" · {nome_est}" if estilo else ""))
             self.lb_resumo.setText("Baixando o filtro...")
-            self._t = Tarefa(lambda: F.baixar_neversink(ref, estilo))
-            self._t.ok.connect(lambda c: self._carregar(c, f"{nome}"))
-            self._t.falha.connect(lambda m: self.lb_resumo.setText(f"Não consegui baixar: {m}"))
-            self._t.start()
+            pedido = self._novo_pedido()
+            # se outro filtro foi clicado enquanto este esperava na fila, desiste sem baixar
+            t = self._rodar(lambda: F.baixar_neversink(ref, estilo) if pedido == self._pedido else None)
+            t.ok.connect(lambda c: c and pedido == self._pedido and self._carregar(c, f"{nome}"))
+            t.falha.connect(lambda m: pedido == self._pedido and self.lb_resumo.setText(f"Não consegui baixar: {m}"))
+            t.start()
         else:
+            self._novo_pedido()
             self.lb_titulo.setText(nome)
             self._carregar(ref, nome)
+
+    def _novo_pedido(self):
+        """Cada clique invalida o anterior: a resposta de um filtro antigo não sobrescreve o atual."""
+        self._pedido = getattr(self, "_pedido", 0) + 1
+        return self._pedido
+
+    def _rodar(self, fn):
+        """Cria a tarefa e a guarda até ela terminar (descartar uma tarefa ainda rodando derruba o app)."""
+        if not hasattr(self, "_tarefas"):
+            self._tarefas = set()
+        t = Tarefa(fn)
+        self._tarefas.add(t)
+        t.finished.connect(lambda: self._tarefas.discard(t))
+        return t   # quem chama liga os sinais e depois dá start()
 
     def _carregar(self, caminho, nome):
         try:
@@ -420,10 +437,10 @@ class AbaFiltros(QWidget):
         if not ok or not url.strip():
             return
         self.lb_resumo.setText("Baixando...")
-        self._t = Tarefa(lambda: F.baixar_link(url))
-        self._t.ok.connect(lambda c: (self._montar_lista(), self._selecionar(c)))
-        self._t.falha.connect(lambda m: QMessageBox.warning(self, "Filtros", f"Não consegui adicionar:\n{m}"))
-        self._t.start()
+        t = self._rodar(lambda: F.baixar_link(url))
+        t.ok.connect(lambda c: (self._montar_lista(), self._selecionar(c)))
+        t.falha.connect(lambda m: QMessageBox.warning(self, "Filtros", f"Não consegui adicionar:\n{m}"))
+        t.start()
 
     def _selecionar(self, caminho):
         for i in range(self.lista.count()):

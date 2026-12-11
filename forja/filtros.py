@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import time
 import urllib.parse
 
@@ -102,8 +103,16 @@ def caminho_neversink(nivel, estilo):
     return rel, os.path.join(PASTA, prefixo + nome)
 
 
+_TRAVA = threading.RLock()   # um download/consulta por vez: cliques rápidos não gravam o mesmo arquivo juntos
+
+
 def conferir_neversink(forcar=False):
     """Uma consulta à API por vez a cada 6 h: descobre o commit mais novo e os nomes dos arquivos."""
+    with _TRAVA:
+        return _conferir_neversink(forcar)
+
+
+def _conferir_neversink(forcar=False):
     e = _estado()
     if not forcar and time.time() - e.get("conferido", 0) < CONFERIR_SEG:
         return e
@@ -137,6 +146,11 @@ def conferir_neversink(forcar=False):
 
 def baixar_neversink(nivel, estilo):
     """Devolve o caminho local do filtro, baixando se não houver ou se o repositório mudou."""
+    with _TRAVA:
+        return _baixar_neversink(nivel, estilo)
+
+
+def _baixar_neversink(nivel, estilo):
     e = conferir_neversink()
     rel, local = caminho_neversink(nivel, estilo)
     baixados = e.get("baixados", {})
