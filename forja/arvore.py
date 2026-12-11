@@ -20,6 +20,57 @@ ARQUIVOS = ["data.json", "assets/skills.webp", "assets/skills.json", "assets/ski
 PASTA = os.path.join(PASTA_CACHE, "arvore")
 UA = {"User-Agent": "ForjaDoExilio/1.1 (assistente pessoal de PoE2)"}
 
+# Na 1.0 classes que dividem o início (Sombra/Monge, Guerreiro/Duelista...) veem alguns nós diferentes.
+# A árvore publicada pela GGG ainda não traz isso; o Path of Building traz (montada com os arquivos do jogo).
+POB_ARVORE = "https://raw.githubusercontent.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/dev/src/TreeData/{v}/tree.lua"
+ARQ_VARIANTES = os.path.join(PASTA, "variantes.json")
+CLASSES_BASE = {"Warrior", "Duelist", "Mercenary", "Ranger", "Huntress", "Shadow", "Monk", "Sorceress", "Witch",
+                "Druid", "Templar", "Marauder"}
+
+
+def _lua_para_json(texto):
+    s = texto[texto.index("{"):]
+    s = re.sub(r'\[(\d+)\]=', r'"\1":', s)
+    s = re.sub(r'\["([^"\n]*)"\]=', r'"\1":', s)
+    s = re.sub(r'(?m)^(\s*)([A-Za-z_][A-Za-z0-9_]*)=', r'\1"\2":', s)
+    s = re.sub(r',(\s*\})', r'\1', s)
+    return json.loads(s)
+
+
+def baixar_variantes(forcar=False):
+    """{sid: {Classe: {name, icon, stats}}} dos nós que mudam por classe. Confere 1x a cada 12 h."""
+    try:
+        with open(ARQ_VARIANTES, encoding="utf-8") as f:
+            atual = json.load(f)
+    except (OSError, ValueError):
+        atual = {}
+    if atual and not forcar and time.time() - atual.get("conferido", 0) < 12 * 3600:
+        return atual.get("nos", {})
+    try:
+        r = requests.get(POB_ARVORE.format(v="1_0"), headers=UA, timeout=60)
+        r.raise_for_status()
+        nos = _lua_para_json(r.text).get("nodes", {})
+        var = {}
+        for sid, n in nos.items():
+            if not isinstance(n, dict) or not n.get("options"):
+                continue
+            por_classe = {c: {"name": o.get("name", ""), "icon": o.get("icon", ""),
+                              "stats": list((o.get("stats") or {}).values()) if isinstance(o.get("stats"), dict) else (o.get("stats") or [])}
+                          for c, o in n["options"].items() if c in CLASSES_BASE and isinstance(o, dict)}
+            if por_classe:
+                var[sid] = por_classe
+        if len(var) < 5:
+            raise ValueError(f"só {len(var)} nós com variação")
+        os.makedirs(PASTA, exist_ok=True)
+        with open(ARQ_VARIANTES + ".tmp", "w", encoding="utf-8") as f:
+            json.dump({"conferido": time.time(), "nos": var}, f, ensure_ascii=False)
+        os.replace(ARQ_VARIANTES + ".tmp", ARQ_VARIANTES)
+        log("arvore: variações por classe", len(var))
+        return var
+    except Exception as e:
+        log("arvore: sem variações por classe", repr(e))
+        return atual.get("nos", {})
+
 # índice do jogo -> nome da classe (ordem de data.json["classes"])
 NOME_CLASSE_PT = {"Witch": "Bruxa", "Ranger": "Patrulheira", "Warrior": "Guerreiro", "Sorceress": "Feiticeira",
                   "Huntress": "Caçadora", "Mercenary": "Mercenário", "Monk": "Monge", "Druid": "Druida",
@@ -80,7 +131,7 @@ def _gravar(caminho, dados):
 
 
 class No:
-    __slots__ = ("sid", "id", "nome", "icone", "stats", "x", "y", "grupo", "orbita", "tipo", "asc",
+    __slots__ = ("sid", "id", "nome", "icone", "stats", "x", "y", "grupo", "orbita", "tipo", "asc", "base",
                  "vizinhos", "classe_inicio", "flavour", "atributo")
 
     def __init__(self, sid, d):
@@ -95,6 +146,7 @@ class No:
         self.vizinhos = set()
         self.classe_inicio = d.get("classStartIndex")
         self.flavour = d.get("flavourText", "")
+        self.base = (self.nome, self.icone, self.stats)
         self.atributo = bool(d.get("isGenericAttribute"))
         if d.get("isKeystone"):
             self.tipo = "keystone"
@@ -125,6 +177,20 @@ class Arvore:
                 continue
             self.nos[k] = No(k, v)
         self.por_id = {n.id: k for k, n in self.nos.items()}
+        # variações por classe (da própria árvore, se um dia a GGG incluir; senão, as baixadas do Path of Building)
+        self.variantes = {}
+        for k, v in d["nodes"].items():
+            if isinstance(v, dict) and isinstance(v.get("options"), dict):
+                pc = {c: o for c, o in v["options"].items() if c in CLASSES_BASE}
+                if pc:
+                    self.variantes[k] = pc
+        if not self.variantes:
+            try:
+                with open(ARQ_VARIANTES, encoding="utf-8") as f:
+                    self.variantes = json.load(f).get("nos", {})
+            except (OSError, ValueError):
+                pass
+        self.classe_var = None
         self.arestas = []
         # até a 0.5 as ligações vinham numa lista "edges"; na 1.0 cada nó traz as suas em "out"
         if d.get("edges"):
@@ -166,6 +232,28 @@ class Arvore:
                             for k, v in self._centros_asc.items()}
 
     # ---------- identificação ----------
+    def usar_classe(self, classe):
+        """Mostra os nós como a classe do personagem vê no jogo. Devolve True se mudou algo."""
+        classe = classe if classe in CLASSES_BASE else None
+        if classe == self.classe_var:
+            return False
+        self.classe_var = classe
+        for sid, pc in self.variantes.items():
+            n = self.nos.get(sid)
+            if not n:
+                continue
+            o = pc.get(classe) if classe else None
+            if o:
+                n.nome, n.icone, n.stats = o.get("name") or n.base[0], o.get("icon") or n.base[1], \
+                    [limpar_texto(s) for s in o.get("stats", [])] or n.base[2]
+            else:
+                n.nome, n.icone, n.stats = n.base
+        return True
+
+    def textos_variantes(self):
+        """Todas as linhas de efeito das variações (para a tradução)."""
+        return [limpar_texto(s) for pc in self.variantes.values() for o in pc.values() for s in o.get("stats", [])]
+
     def sid_de(self, chave):
         """Aceita o número (skill) ou o id textual que o jogo escreve no log."""
         chave = str(chave)

@@ -224,6 +224,9 @@ class AbaArvore(QWidget):
         self.cb_pers.blockSignals(False)
         pegos = self._pegos(nome)
         asc_id, classe = self.ctx.asc_e_classe(nome)
+        if self.ctx.arvore.usar_classe(classe):      # nós que mudam por classe na 1.0 (Sombra x Monge...)
+            self.visao.viewport().update()
+            forcar = True
         if forcar or asc_id != self.visao.asc_atual:
             self.visao.definir_asc(asc_id, classe)
         info = self.ctx.info_personagem(nome) if nome else {}

@@ -396,6 +396,8 @@ class AbaBuilds(QWidget):
         if self.cb_arv.currentIndex() >= 0 and self.ctx.atualizar_indices(b["id"], ip, self.cb_arv.currentIndex()):
             self.mudou.emit()
         a = self.ctx.arvore
+        if a:
+            a.usar_classe(self.ctx.asc_e_classe(self.ctx.personagem())[1])   # nós que mudam por classe na 1.0
         partes = []
         plano = p["arvores"][self.cb_arv.currentIndex()] if p["arvores"] and self.cb_arv.currentIndex() >= 0 else None
         if a and plano:

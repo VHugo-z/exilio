@@ -685,6 +685,7 @@ class App:
                 ver = ARV.baixar_se_preciso() or {}
             except Exception as e:
                 log("arvore download", repr(e))
+            ARV.baixar_variantes()
             arv = ARV.Arvore()
             arv.sha = ver.get("sha", "")
             trad = Tradutor(self.ctx.trade)
@@ -760,7 +761,7 @@ class App:
         arv, trad = self.ctx.arvore, self.ctx.trad
         if not arv or not trad or getattr(self, "_traduzindo", False):
             return
-        falta = trad.faltando([l for n in arv.nos.values() for l in n.stats])
+        falta = trad.faltando([l for n in arv.nos.values() for l in n.base[2]] + arv.textos_variantes())
         if not falta:
             return
         exe = achar_claude(self.ctx.cfg.get("claude_exe", ""))
