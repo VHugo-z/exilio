@@ -134,6 +134,11 @@ PENALIDADE = {1: 0, 2: -10, 3: -20, 4: -30, 5: -40, 6: -50}
 TOTAIS = "A campanha inteira dá 24 pontos de passiva por livros/missões e 100 de Espírito."
 
 
+def chave(b):
+    """Identificador estável de um bônus (para marcar à mão)."""
+    return f"{b['ato']}|{b['nomes'][0]}|{b['recompensa']}"
+
+
 def _norm(t):
     t = unicodedata.normalize("NFKD", (t or "").lower())
     return re.sub(r"[^a-z0-9]+", " ", "".join(c for c in t if not unicodedata.combining(c))).strip()

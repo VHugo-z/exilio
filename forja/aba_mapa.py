@@ -1,6 +1,7 @@
 """Aba Mapa: onde o personagem está, o que tem de permanente na área e o checklist da campanha.
 Também o aviso que aparece por cima do jogo ao entrar numa área com bônus que você ainda não pegou."""
 import html
+from urllib.parse import quote, unquote
 
 from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QGuiApplication, QLinearGradient, QPainter, QPen
@@ -17,8 +18,11 @@ NOME_TIPO = {"pontos": "Pontos de passiva", "espirito": "Espírito", "resist": "
 
 def _item_html(b, feito, destaque=False):
     cor = COR_TIPO.get(b["tipo"], tema.BEGE)
-    estado = (f"<span style='color:{tema.VERDE}'>FEITO</span>" if feito
-              else f"<span style='color:{tema.OURO_CLARO if destaque else tema.APAGADO}'>FALTA</span>")
+    link = "bonus:" + quote(C.chave(b))
+    titulo = "Clique para marcar que ainda falta" if feito else "Clique para marcar como pego"
+    estado = (f"<a href='{link}' title='{titulo}' style='color:{tema.VERDE}; text-decoration:none'>FEITO</a>" if feito
+              else f"<a href='{link}' title='{titulo}' style='color:{tema.OURO_CLARO if destaque else tema.APAGADO}; "
+                   f"text-decoration:none'>FALTA</a>")
     t = (f"<tr><td width='56' valign='top' style='padding:3px 6px 6px 0; font-size:9pt'>{estado}</td><td style='padding-bottom:6px'>"
          f"<b style='color:{cor}'>{html.escape(b['recompensa'])}</b><br>"
          f"<span style='color:{tema.BEGE}'>{html.escape(b['nomes'][0])}</span>"
@@ -59,9 +63,13 @@ class AbaMapa(QWidget):
         v.addWidget(tema.Secao("Nesta área"))
         self.aqui = QTextBrowser()
         self.aqui.setOpenExternalLinks(False)
+        self.aqui.setOpenLinks(False)
+        self.aqui.anchorClicked.connect(self._clicou)
         v.addWidget(self.aqui, 3)
         v.addWidget(tema.Secao("Próximo bônus que falta"))
         self.prox = QTextBrowser()
+        self.prox.setOpenLinks(False)
+        self.prox.anchorClicked.connect(self._clicou)
         v.addWidget(self.prox, 2)
         self.ck = QCheckBox("Avisar por cima do jogo ao entrar numa área com bônus")
         self.ck.setChecked(bool(ctx.cfg.get("aviso_mapa", True)))
@@ -79,13 +87,31 @@ class AbaMapa(QWidget):
         self.lb_resumo.setTextFormat(Qt.RichText)
         v2.addWidget(self.lb_resumo)
         self.lista = QTextBrowser()
+        self.lista.setOpenLinks(False)
+        self.lista.anchorClicked.connect(self._clicou)
         v2.addWidget(self.lista, 1)
         rod = tema.Rotulo("O app marca como feito pelo que o jogo escreve no log quando você recebe o bônus. "
+                          "Se ele errar, clique em FEITO ou FALTA para trocar. "
                           "Recompensas de áreas novas (Atos 5 e 6 da 1.0) são aprendidas sozinhas e aparecem no fim da lista.",
                           tema.APAGADO, 9.5, versalete=False)
         rod.setWordWrap(True)
         v2.addWidget(rod)
         raiz.addWidget(dir_, 1)
+
+    def _clicou(self, url):
+        u = url.toString()
+        nome = self.ctx.personagem()
+        if not u.startswith("bonus:") or not nome:
+            return
+        k = unquote(u[6:])
+        i = next((i for i, b in enumerate(C.BONUS) if C.chave(b) == k), None)
+        if i is None:
+            return
+        pego = i in self._feitos(nome)
+        manual = self.ctx.perfil.setdefault("bonus_manual", {}).setdefault(nome, {})
+        manual[k] = not pego
+        self.ctx.salvar_perfil()
+        self.atualizar(forcar=True)
 
     def _ck(self, v):
         self.ctx.cfg["aviso_mapa"] = bool(v)
@@ -121,6 +147,14 @@ class AbaMapa(QWidget):
                 feito.update({i: "ascensão" for i in provas[:2]})
             if n_asc > 2:
                 feito.update({i: "ascensão" for i in provas[2:3]})
+        # marcado à mão (o jogo em português da 1.0 nem sempre escreve a recompensa no log)
+        manual = (self.ctx.perfil.get("bonus_manual") or {}).get(nome, {})
+        for i, b in enumerate(C.BONUS):
+            v = manual.get(C.chave(b))
+            if v is True:
+                feito[i] = "marcado"
+            elif v is False:
+                feito.pop(i, None)
         return feito
 
     def atualizar(self, forcar=False):

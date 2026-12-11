@@ -89,14 +89,19 @@ def parse_lua(texto):
         if not gid or not nome:
             continue
         req = max((int(campo("reqStr") or 0), "str"), (int(campo("reqDex") or 0), "dex"), (int(campo("reqInt") or 0), "int"))
-        out.setdefault(gid, {"nome": nome, "tier": int(campo("Tier") or 0), "cor": req[1] if req[0] else ""})
+        tags = (re.search(r"\n\t\ttags = \{([^}]*)\}", b) or [None, ""])[1]
+        # de qual Uncut Gem sai: suporte, espírito (habilidades persistentes, como Heralds e auras) ou habilidade
+        uncut = "suporte" if "/SupportGem" in gid else ("espirito" if re.search(r"\bpersistent = true", tags) else "skill")
+        out.setdefault(gid, {"nome": nome, "tier": int(campo("Tier") or 0), "cor": req[1] if req[0] else "",
+                             "uncut": uncut})
     return out
 
 
 def atualizar():
     """Baixa a lista nova se a cópia tiver mais de 1 dia. Devolve True se mudou algo."""
     global _tab
-    if os.path.isfile(ARQ) and time.time() - os.path.getmtime(ARQ) < VALIDADE:
+    if os.path.isfile(ARQ) and time.time() - os.path.getmtime(ARQ) < VALIDADE \
+            and '"uncut"' in open(ARQ, encoding="utf-8").read(4000):
         return False
     try:
         r = requests.get(URL, timeout=30, headers={"User-Agent": "ForjaDoExilio/1.1"})

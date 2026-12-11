@@ -16,6 +16,8 @@ R_ENTROU = re.compile(r"\[SCENE\] Set Source \[([^\]]+)\]|\] : (?:You have enter
 R_MORTE = re.compile(r"\] : (\S+) (?:has been slain|foi morto|foi morta|foi abatido|foi abatida)", re.I)
 R_ATIVO = re.compile(r"\] : (\S+) (?:has received|has lost|recebeu|perdeu) ", re.I)
 R_RECEBEU = re.compile(r"\] : (?:(\S+) (?:has received|recebeu)|You have received|Voc[êe] recebeu) (.+?)\s*$", re.I)
+# outros jogadores do grupo: o jogo só escreve isso para os outros, nunca para você
+R_GRUPO = re.compile(r"\] : (\S+) (?:has joined the area|has left the area|entrou na [áa]rea|saiu da [áa]rea)", re.I)
 R_PASSIVA = re.compile(r"Successfully (allocated|unallocated) passive skill id: ([^,\s]+)")
 
 FILTRO = (b"Generating level", b"[SCENE]", b"passive skill", b"] : ")
@@ -78,6 +80,12 @@ class Estado:
     recompensas: dict = field(default_factory=dict)  # personagem -> [[id da área, área, texto]] (bônus permanentes)
     incerto: bool = False      # entrou no jogo e ainda não apareceu nenhuma linha com o nome do personagem
     pendentes: list = field(default_factory=list)    # passivas pegas por um personagem novo ainda sem nome
+    outros: set = field(default_factory=set)         # nomes de outros jogadores vistos no grupo
+
+    def de_outro(self, nome):
+        """Linha sobre um amigo do grupo (nível, morte, recompensa): não é personagem seu."""
+        return nome in self.outros and nome != self.personagem and not self.alocados.get(nome) \
+            and nome not in self.manuais
 
     def nomes(self):
         return sorted(set(self.alocados) | set(self.classes) | set(self.niveis) | set(self.manuais), key=str.lower)
@@ -133,6 +141,7 @@ class LeitorLog:
         mem = ler_json(ARQ_MEMORIA, {})
         e = self.estado
         inicio = 0
+        precisa_outros = precisa_recompensas = False
         if mem.get("caminho") == self.caminho and 0 < mem.get("pos", 0) <= tam:
             inicio = mem["pos"]
             e.alocados = {k: set(v) for k, v in mem.get("alocados", {}).items()}
@@ -145,11 +154,15 @@ class LeitorLog:
             e.pendentes = mem.get("pendentes", [])
             # v2: personagem novo com o mesmo nome de um antigo não herda os bônus do antigo
             precisa_recompensas = mem.get("recompensas_v", 0) < 2
+            e.outros = set(mem.get("outros", []))
+            precisa_outros = "outros" not in mem
             e.personagem = mem.get("atual", "")
             e.classe = e.classes.get(e.personagem, "")
             e.nivel = e.niveis.get(e.personagem, 0)
             e.area, e.area_id, e.nivel_area = mem.get("area", ""), mem.get("area_id", ""), mem.get("nivel_area", 0)
         self.pos = inicio
+        if inicio and precisa_outros:
+            self._outros_antigos(inicio)
         if inicio and precisa_recompensas:
             e.recompensas = {}
             self._recompensas_antigas(inicio)
@@ -159,6 +172,18 @@ class LeitorLog:
         self.eventos.clear()
         self.salvar()
         return True
+
+    def _outros_antigos(self, ate):
+        """Versões anteriores contavam os amigos do grupo como personagens seus: acha e tira eles (uma vez)."""
+        e = self.estado
+        with open(self.caminho, "rb") as f:
+            for b in f.read(ate).split(b"\n"):
+                if b"] : " in b and (m := R_GRUPO.search(b.decode("utf-8", "replace"))):
+                    e.outros.add(m.group(1))
+        for nome in list(e.outros):
+            if e.de_outro(nome):
+                for d in (e.alocados, e.classes, e.niveis, e.areas, e.recompensas):
+                    d.pop(nome, None)
 
     def _recompensas_antigas(self, ate):
         """Versão anterior não guardava recompensas: relê o log só para elas (uma vez)."""
@@ -175,7 +200,11 @@ class LeitorLog:
                     n = (m.group(1) or m.group(2) or "").strip()
                     if n and not n.startswith("("):
                         area = n
-                elif (m := R_NIVEL.search(l)):
+                elif (m := R_GRUPO.search(l)):
+                    continue
+                elif (m := R_NIVEL.search(l)) and self.estado.de_outro(m.group(1)):
+                    continue
+                elif m:
                     quem, nv = m.group(1), int(m.group(3))
                     if nv <= 2 and niveis.get(quem, 0) > nv:
                         self.estado.recompensas.pop(quem, None)   # personagem novo com o mesmo nome
@@ -183,6 +212,8 @@ class LeitorLog:
                 elif (m := R_MORTE.search(l)):
                     quem = m.group(1)
                 if (m := R_RECEBEU.search(l)):
+                    if m.group(1) and self.estado.de_outro(m.group(1)):
+                        continue
                     quem = m.group(1) or quem
                     if quem:
                         self.estado.recompensas.setdefault(quem, []).append([aid, area, m.group(2)])
@@ -224,7 +255,7 @@ class LeitorLog:
         gravar_json(ARQ_MEMORIA, {
             "caminho": self.caminho, "pos": self.pos, "atual": e.personagem,
             "alocados": {k: sorted(v) for k, v in e.alocados.items()}, "classes": e.classes, "niveis": e.niveis,
-            "areas": e.areas, "manuais": e.manuais, "recompensas": e.recompensas, "recompensas_v": 2,
+            "areas": e.areas, "manuais": e.manuais, "recompensas": e.recompensas, "recompensas_v": 2, "outros": sorted(e.outros),
             "incerto": e.incerto, "pendentes": e.pendentes,
             "area": e.area, "area_id": e.area_id, "nivel_area": e.nivel_area})
         self._ultimo_salvo = time.time()
@@ -241,6 +272,7 @@ class LeitorLog:
     def definir_personagem(self, nome, classe="", nivel=0, ids=None, origem="manual"):
         """Adiciona/atualiza um personagem que o log não conhece (ou troca a árvore dele por uma importada)."""
         e = self.estado
+        e.outros.discard(nome)
         if classe:
             e.classes[nome] = classe
         if nivel:
@@ -281,6 +313,7 @@ class LeitorLog:
         if not nome:
             e.personagem, e.classe, e.nivel, e.incerto = "", "", 0, False
         else:
+            e.outros.discard(nome)
             self._trocar(nome)
         self.salvar()
 
@@ -318,6 +351,16 @@ class LeitorLog:
                 if not historico:
                     self.eventos.append(("passiva", m.group(2)))
             return
+        if (m := R_GRUPO.search(l)):
+            if m.group(1) != e.personagem:
+                e.outros.add(m.group(1))
+                if e.de_outro(m.group(1)):     # se já tinha virado "personagem seu", tira
+                    for d in (e.alocados, e.classes, e.niveis, e.areas, e.recompensas):
+                        d.pop(m.group(1), None)
+            return
+        for rx in (R_NIVEL, R_MORTE, R_ATIVO, R_RECEBEU):
+            if (m := rx.search(l)) and m.group(1) and e.de_outro(m.group(1)):
+                return
         if (m := R_NIVEL.search(l)):
             nome, cls, nv = m.group(1), m.group(2), int(m.group(3))
             if nv <= 2 and e.niveis.get(nome, 0) > nv:

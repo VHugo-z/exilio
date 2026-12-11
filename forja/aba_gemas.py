@@ -75,6 +75,24 @@ def chave(nome, skill=None):
     return f"{skill} > {nome}" if skill else nome
 
 
+UNCUT = {"espirito": "Uncut Spirit Gem", "suporte": "Uncut Support Gem", "skill": "Uncut Skill Gem"}
+
+
+def _tier(gm):
+    """'tier 4 · Uncut Spirit Gem nível 4+': de qual gema sem lapidação ela sai."""
+    if not gm.get("tier"):
+        return ""
+    ent = GDB.achar(gm.get("meta") or gm.get("nome")) or {}
+    u = ent.get("uncut")
+    if u == "espirito":
+        txt = f"tier {gm['tier']} · Uncut Spirit Gem nível {gm['tier']}+"
+        cor = "#8fb8d8"
+    else:
+        txt = f"tier {gm['tier']}"
+        cor = tema.APAGADO
+    dica = f"Sai de uma {UNCUT.get(u, 'Uncut Gem')} de nível {gm['tier']} ou mais" if u else ""
+    return f" <span style='color:{cor}; font-size:8.5pt' title='{dica}'>{txt}</span>"
+
 def _status(k, tem):
     """Bolinha clicável: verde = você já tem a gema, vermelha = ainda falta."""
     cor = VERDE_TEM if tem else VERMELHO_FALTA
@@ -126,7 +144,8 @@ class AbaGemas(QWidget):
             "Cada linha é uma habilidade: a gema principal em dourado e, depois da seta, as gemas de suporte que vão "
             "nela. Em verde o que entra de novo naquela etapa; riscado o que sai. Bolinha verde: você já tem a gema; "
             "vermelha: ainda falta. Clique na gema para marcar ou desmarcar (o jogo não avisa o app quando você equipa "
-            "uma gema). O tier diz qual gema sem lapidação você precisa.", tema.APAGADO, 9.5, versalete=False)
+            "uma gema). O tier diz o nível mínimo da gema sem lapidação (Uncut Gem) que cria a gema; gemas de "
+            "espírito só saem da Uncut Spirit Gem.", tema.APAGADO, 9.5, versalete=False)
         self.lb_dica.setWordWrap(True)
         v2.addWidget(self.lb_dica)
         self.etapas = QTextBrowser()
@@ -236,7 +255,7 @@ class AbaGemas(QWidget):
                 tem = k in tenho
                 txt = (f"<span style='color:{tema.APAGADO}'>{n:>2}.</span> {_status(k, tem)}"
                        + _nome_link(gm["nome"], tema.APAGADO if tem else cor, k=k)
-                       + (f" <span style='color:{tema.APAGADO}; font-size:8.5pt'>tier {gm['tier']}</span>" if gm.get("tier") else ""))
+                       + _tier(gm))
                 if sup:
                     txt += f" <span style='color:{tema.APAGADO}; font-size:9pt'>suporte{(' em ' + html.escape(nome_gema(em))) if em else ''}</span>"
                 linhas.append(f"<div style='margin-left:6px'>{txt}</div>")
