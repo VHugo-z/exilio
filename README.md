@@ -1,6 +1,6 @@
 # Exílio
 
-Assistente de Path of Exile 2 para Windows, em português: preço de itens com Ctrl+D, árvore de passivas com o plano da build, guia de gemas por etapa, bônus da campanha por área, filtros de item com prévia e dicas de modificadores por espaço de equipamento.
+Assistente de Path of Exile 2 para Windows, em português: preço de itens com Ctrl+D, árvore de passivas com o plano da build, guia de gemas por etapa, bônus da campanha por área, simulador de crafting, filtros de item com prévia e dicas de modificadores por espaço de equipamento.
 
 Não é afiliado à Grinding Gear Games.
 
@@ -23,7 +23,8 @@ Para quem quiser conferir no código:
 - **Não** injeta nada no jogo, não lê a memória do jogo e não joga por você.
 - **Internet**, só para:
   - site de trade oficial (preços), respeitando os limites de busca do site: [forja/trade.py](forja/trade.py);
-  - poe.ninja (cotações), Maxroll (guias de build) e GitHub (árvore oficial da GGG, nomes de gemas do Path of Building, filtros do NeverSink e atualizações do app): [forja/arvore.py](forja/arvore.py), [forja/catalogo.py](forja/catalogo.py), [forja/gemas_db.py](forja/gemas_db.py), [forja/filtros.py](forja/filtros.py), [forja/atualizador.py](forja/atualizador.py).
+  - poe.ninja (cotações), Maxroll (guias de build) e GitHub (árvore oficial da GGG, nomes de gemas do Path of Building, filtros do NeverSink e atualizações do app): [forja/arvore.py](forja/arvore.py), [forja/catalogo.py](forja/catalogo.py), [forja/gemas_db.py](forja/gemas_db.py), [forja/filtros.py](forja/filtros.py), [forja/atualizador.py](forja/atualizador.py);
+  - RePoE (bases e modificadores exportados dos arquivos do jogo, para o simulador de crafting): [forja/crafting.py](forja/crafting.py).
 - **Grava** só na pasta `dados` ao lado do app e, quando você aplica um filtro, na pasta de filtros do jogo (`Documentos\My Games\Path of Exile 2`).
 - O **conselheiro** usa o Claude Code instalado no seu PC, se houver: [forja/advisor.py](forja/advisor.py).
 - As atualizações conferem o SHA-256 publicado em cada versão antes de instalar.

@@ -23,6 +23,7 @@ from .aba_arvore import AbaArvore
 from .aba_gemas import AbaGemas
 from .aba_mapa import AbaMapa, AvisoMapa
 from .aba_filtros import AbaFiltros
+from .aba_crafting import AbaCrafting
 from . import atualizador as ATU
 from .aba_personagem import AbaPersonagem
 from . import campanha as CAMP
@@ -493,6 +494,7 @@ class Janela(QMainWindow):
         self.abas = AbasRolaveis()
         self.a_pers = AbaPersonagem(ctx)
         self.a_arv = AbaArvore(ctx)
+        self.a_craft = AbaCrafting(ctx)
         self.a_builds = AbaBuilds(ctx)
         self.a_gemas = AbaGemas(ctx)
         self.a_mapa = AbaMapa(ctx)
@@ -501,13 +503,13 @@ class Janela(QMainWindow):
         self.a_guia = AbaGuia()
         self.a_prec = AbaPrecos(ctx)
         self.a_aj = AbaAjustes(ctx)
-        for w, n in ((self.a_pers, "Personagem"), (self.a_arv, "Árvore de passivas"), (self.a_builds, "Builds"), (self.a_gemas, "Gemas"), (self.a_mapa, "Mapa"), (self.a_filt, "Filtros"),
+        for w, n in ((self.a_pers, "Personagem"), (self.a_arv, "Árvore de passivas"), (self.a_craft, "Crafting"), (self.a_builds, "Builds"), (self.a_gemas, "Gemas"), (self.a_mapa, "Mapa"), (self.a_filt, "Filtros"),
                      (self.a_cons, "Conselheiro"), (self.a_guia, "Guia"), (self.a_prec, "Preços"), (self.a_aj, "Ajustes")):
             self.abas.addTab(w, n)
         self.abas.tabBar().setFont(tema.fonte(11.5))
         # caixas de texto e listas podem ficar mais baixas que o padrão do Qt (84 px): ajuda em telas pequenas
         from PySide6.QtWidgets import QAbstractScrollArea, QGraphicsView
-        for w in (self.a_pers, self.a_arv, self.a_builds, self.a_gemas, self.a_mapa, self.a_filt, self.a_cons,
+        for w in (self.a_pers, self.a_arv, self.a_craft, self.a_builds, self.a_gemas, self.a_mapa, self.a_filt, self.a_cons,
                   self.a_guia, self.a_prec, self.a_aj):
             for c in w.findChildren(QAbstractScrollArea):
                 if not isinstance(c, QGraphicsView) and c.minimumHeight() == 0:
@@ -547,6 +549,8 @@ class Janela(QMainWindow):
             self.a_arv.atualizar()
         elif w is self.a_builds:
             self.a_builds._render()
+        elif w is self.a_craft:
+            self.a_craft._render()   # pega build e tradução mais recentes
         elif w is self.a_mapa:
             self.a_mapa.atualizar(forcar=True)
 

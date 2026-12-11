@@ -153,7 +153,7 @@ QPushButton#principal {{ border-image: url("{t['btn_principal']}") 8 8 8 8 stret
 QPushButton#principal:hover {{ border-image: url("{t['btn_principal_hover']}") 8 8 8 8 stretch stretch; color: #fff4d6; }}
 QPushButton#principal:pressed {{ border-image: url("{t['btn_press']}") 8 8 8 8 stretch stretch; }}
 QPushButton#principal:disabled {{ border-image: url("{t['btn_off']}") 8 8 8 8 stretch stretch; color: #5f5646; }}
-QLineEdit, QPlainTextEdit, QSpinBox, QComboBox, QTextBrowser, QListWidget, QTableWidget {{
+QLineEdit, QPlainTextEdit, QSpinBox, QComboBox, QTextBrowser, QListWidget, QTableWidget, QTreeWidget {{
     border-image: url("{t['campo']}") 5 5 5 5 repeat repeat; border-width: 5px; padding: 0px 3px; color: {TEXTO};
     selection-background-color: {SEL_A}; selection-color: {OURO_CLARO}; background: transparent; }}
 QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus, QComboBox:focus {{ border-image: url("{t['campo_foco']}") 5 5 5 5 stretch stretch; }}
@@ -169,6 +169,10 @@ QListWidget::item:selected {{ border-image: url("{t['linha_sel']}") 2 2 2 2 stre
 QHeaderView::section {{ background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #2a2016, stop:1 #120e0a); color: {OURO};
     border: none; border-bottom: 1px solid {BRONZE}; padding: 5px; }}
 QTableWidget {{ gridline-color: rgba(70, 56, 36, 70); }}
+QTreeWidget {{ outline: 0; }}
+QTreeWidget::item {{ padding: 3px 2px; border-bottom: 1px solid rgba(70, 56, 36, 60); }}
+QTreeWidget::item:hover {{ background: rgba(90, 60, 25, 45); }}
+QTreeWidget::item:selected {{ background: {SEL_A}; color: #fbebc0; }}
 QTableWidget::item:selected {{ background: {SEL_A}; }}
 QCheckBox {{ spacing: 8px; color: {BEGE}; }}
 QCheckBox::indicator {{ width: 18px; height: 18px; }}
