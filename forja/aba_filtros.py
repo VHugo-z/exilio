@@ -5,7 +5,7 @@ import random
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QInputDialog, QListWidget,
-                               QListWidgetItem, QMessageBox, QPushButton, QVBoxLayout, QWidget)
+                               QListWidgetItem, QMessageBox, QPushButton, QToolTip, QVBoxLayout, QWidget)
 
 from . import filtros as F
 from . import tema
@@ -15,6 +15,11 @@ CORES = {"red": (255, 64, 64), "green": (90, 220, 90), "blue": (80, 130, 255), "
          "white": (245, 245, 245), "yellow": (255, 225, 60), "cyan": (60, 230, 230), "grey": (150, 150, 150),
          "orange": (255, 150, 40), "pink": (255, 110, 200), "purple": (170, 90, 255)}
 CENARIOS = [("Campanha (área nível 40)", 40), ("Mapas (área nível 80)", 80)]
+
+
+CORES_PT = {"red": "vermelho", "green": "verde", "blue": "azul", "brown": "marrom", "white": "branco",
+            "yellow": "amarelo", "cyan": "ciano", "grey": "cinza", "gray": "cinza", "orange": "laranja",
+            "pink": "rosa", "purple": "roxo"}
 
 
 class Chao(QWidget):
@@ -169,16 +174,26 @@ class Chao(QWidget):
                 partes = [it["rotulo"]]
                 partes.append("Aparece no chão" if v["mostrar"] else "Escondido por este filtro")
                 if v["feixe"]:
-                    partes.append(f"Feixe de luz {v['feixe'][0].lower()}" + (" (só quando cai)" if v["feixe"][1] else ""))
+                    cor = CORES_PT.get(v["feixe"][0].lower(), v["feixe"][0].lower())
+                    partes.append(f"Feixe de luz {cor}" + (" (só quando cai)" if v["feixe"][1] else ""))
                 if v["icone"]:
                     partes.append("Marca no minimapa")
                 if v["som"]:
                     partes.append("Toca som ao cair")
                 if F.desconhecido(v):
                     partes.append("O filtro não reconhece este item (desatualizado?)")
-                self.setToolTip("\n".join(partes))
+                texto = "\n".join(partes)
+                if texto != getattr(self, "_dica", None):   # mostra na hora, sem esperar o mouse parar
+                    self._dica = texto
+                    QToolTip.showText(e.globalPosition().toPoint(), texto, self)
                 return
-        self.setToolTip("")
+        if getattr(self, "_dica", None):
+            self._dica = None
+            QToolTip.hideText()
+
+    def leaveEvent(self, e):
+        self._dica = None
+        QToolTip.hideText()
 
 
 class AbaFiltros(QWidget):
@@ -375,7 +390,7 @@ class AbaFiltros(QWidget):
                   f"({', '.join(desc[:4])}): provavelmente está desatualizado para a versão atual do jogo.</span>")
         if ver:
             t += f"<br><span style='color:{tema.APAGADO}'>Versão do filtro: {ver}</span>"
-        t += (f"<br><span style='color:{tema.APAGADO}'>Passe o mouse num item para ver feixe, som e ícone do minimapa.</span>")
+        t += (f"<br><span style='color:{tema.APAGADO}'>Aqui no app: passe o mouse num item da prévia para ver se ele tem feixe de luz, som e marca no minimapa.</span>")
         self.lb_resumo.setText(t)
 
     def _ver_esc(self, v):

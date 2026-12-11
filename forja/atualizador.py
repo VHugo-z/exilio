@@ -27,9 +27,20 @@ PAGINA_ULTIMA = "https://github.com/{repo}/releases/latest"   # redireciona para
 
 def versao_publicada():
     """Pergunta leve: só lê para onde a página "latest" redireciona (não usa a API, que tem limite por hora)."""
-    r = requests.head(PAGINA_ULTIMA.format(repo=REPO), headers=UA, timeout=15, allow_redirects=False)
-    m = re.search(r"/tag/v?([\d.]+)", r.headers.get("location", ""))
-    return m.group(1) if m else None
+    # logo depois de publicar, os servidores do GitHub levam alguns minutos para concordar sobre a "latest";
+    # por isso pergunta a dois lugares (redirecionamento e lista de versões) e fica com a maior
+    achadas = []
+    try:
+        r = requests.head(PAGINA_ULTIMA.format(repo=REPO), headers=UA, timeout=15, allow_redirects=False)
+        achadas += re.findall(r"/tag/v?([\d.]+)", r.headers.get("location", ""))
+    except requests.RequestException:
+        pass
+    try:
+        r = requests.get(f"https://github.com/{REPO}/releases.atom", headers=UA, timeout=15)
+        achadas += re.findall(r"/releases/tag/v?([\d.]+)", r.text)
+    except requests.RequestException:
+        pass
+    return max(achadas, key=_tupla) if achadas else None
 
 
 def _tupla(v):
