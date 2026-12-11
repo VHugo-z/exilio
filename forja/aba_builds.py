@@ -1,0 +1,355 @@
+"""Aba de builds: importar, escolher qual seguir e ver o que falta."""
+import html
+import re
+import webbrowser
+
+from PySide6.QtCore import QPointF, Qt, Signal
+from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
+                               QProgressBar, QPushButton, QTextBrowser, QVBoxLayout, QWidget)
+
+from . import builds as B
+from . import tema
+from .overlay import Tarefa
+
+
+def icone_estrela(cheia=True, tam=18):
+    pm = QPixmap(tam, tam)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    import math
+    path = QPainterPath()
+    for i in range(10):
+        r = tam * (0.46 if i % 2 == 0 else 0.2)
+        a = -math.pi / 2 + i * math.pi / 5
+        pt = QPointF(tam / 2 + r * math.cos(a), tam / 2 + 0.5 + r * math.sin(a))
+        path.moveTo(pt) if i == 0 else path.lineTo(pt)
+    path.closeSubpath()
+    p.setPen(QPen(QColor("#2a1d0c"), 1.1))
+    p.setBrush(QColor("#e8c66e") if cheia else QColor(0, 0, 0, 0))
+    if not cheia:
+        p.setPen(QPen(QColor("#8a7552"), 1.2))
+    p.drawPath(path)
+    p.end()
+    return QIcon(pm)
+
+
+class AbaBuilds(QWidget):
+    mudou = Signal()            # build seguida mudou
+    ver_arvore = Signal()
+    perguntar = Signal(str)
+
+    def __init__(self, ctx):
+        super().__init__()
+        self.ctx = ctx
+        self.lista_b = []
+        raiz = QHBoxLayout(self)
+        raiz.setContentsMargins(10, 10, 10, 10)
+        raiz.setSpacing(10)
+
+        # ---- lista de builds
+        esq = tema.Moldura()
+        esq.setFixedWidth(330)
+        v = QVBoxLayout(esq)
+        v.setContentsMargins(12, 10, 12, 12)
+        v.addWidget(tema.Secao("Importar build"))
+        self.ed = QLineEdit()
+        self.ed.setPlaceholderText("Link do Maxroll, pobb.in, poe.ninja… ou código do PoB")
+        self.ed.returnPressed.connect(self.importar)
+        v.addWidget(self.ed)
+        self.bt_imp = QPushButton("Importar")
+        self.bt_imp.setObjectName("principal")
+        self.bt_imp.clicked.connect(self.importar)
+        v.addWidget(self.bt_imp)
+        dica = tema.Rotulo("O planner do Maxroll traz a ordem dos pontos e as gemas por ato. "
+                           "O Path of Building traz a árvore final, gemas e itens completos.", tema.APAGADO, 9.5, versalete=False)
+        dica.setWordWrap(True)
+        v.addWidget(dica)
+        v.addWidget(tema.Secao("Suas builds"))
+        self.lista = QListWidget()
+        self.lista.setWordWrap(True)
+        self.lista.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.lista.currentRowChanged.connect(self._mostrar)
+        v.addWidget(self.lista, 1)
+        self.bt_fav = QPushButton("Favoritar")
+        self.bt_fav.setIcon(icone_estrela(False))
+        self.bt_fav.setToolTip("A favorita é seguida por todos os personagens que não seguem outra build "
+                               "e sempre entra nas recomendações do conselheiro")
+        self.bt_fav.clicked.connect(self.favoritar)
+        v.addWidget(self.bt_fav)
+        h = QHBoxLayout()
+        self.bt_seguir = QPushButton("Seguir com o personagem")
+        self.bt_seguir.setObjectName("principal")
+        self.bt_seguir.clicked.connect(self.seguir)
+        bt_apagar = QPushButton("Apagar")
+        bt_apagar.clicked.connect(self.apagar)
+        h.addWidget(self.bt_seguir, 1)
+        h.addWidget(bt_apagar)
+        v.addLayout(h)
+        raiz.addWidget(esq)
+
+        # ---- detalhes
+        dir_ = tema.Moldura()
+        d = QVBoxLayout(dir_)
+        d.setContentsMargins(14, 10, 14, 12)
+        self.titulo = tema.Secao("Nenhuma build selecionada")
+        d.addWidget(self.titulo)
+        self.lb_info = tema.Rotulo("", tema.APAGADO, 10, versalete=False)
+        self.lb_info.setTextFormat(Qt.RichText)
+        self.lb_info.setOpenExternalLinks(True)
+        d.addWidget(self.lb_info)
+        h2 = QHBoxLayout()
+        h2.addWidget(tema.Rotulo("Fase", tema.OURO, 10.5))
+        self.cb_perfil = QComboBox()
+        self.cb_perfil.currentIndexChanged.connect(self._trocar_perfil)
+        h2.addWidget(self.cb_perfil, 1)
+        h2.addWidget(tema.Rotulo("Árvore", tema.OURO, 10.5))
+        self.cb_arv = QComboBox()
+        self.cb_arv.currentIndexChanged.connect(self._render)
+        h2.addWidget(self.cb_arv, 1)
+        d.addLayout(h2)
+        self.barra = QProgressBar()
+        self.barra.setFormat("Árvore: %v de %m pontos")
+        d.addWidget(self.barra)
+        self.txt = QTextBrowser()
+        self.txt.setOpenExternalLinks(True)
+        self.txt.document().setDefaultStyleSheet(tema.CSS_DOC)
+        d.addWidget(self.txt, 1)
+        h3 = QHBoxLayout()
+        b1 = QPushButton("Ver na árvore")
+        b1.clicked.connect(self._ver_arvore)
+        b2 = QPushButton("O que melhorar agora?")
+        b2.setObjectName("principal")
+        b2.clicked.connect(self._o_que_melhorar)
+        h3.addWidget(b1)
+        h3.addStretch()
+        h3.addWidget(b2)
+        d.addLayout(h3)
+        raiz.addWidget(dir_, 1)
+        self.recarregar()
+
+    # ---------- lista ----------
+    def recarregar(self, selecionar=None):
+        self.ctx.esquecer_build_cache()
+        fav = (self.ctx.perfil.get("favorita") or {}).get("id")
+        nome = self.ctx.personagem()
+        seg = (self.ctx.perfil["seguindo"].get(nome) or {}).get("id")
+        atual = selecionar or (self._atual() or {}).get("id")
+        self.lista_b = sorted(B.listar(), key=lambda b: (b["id"] != fav, b["id"] != seg, b["nome"].lower()))
+        self.lista.blockSignals(True)
+        self.lista.clear()
+        alvo = 0
+        for i, b in enumerate(self.lista_b):
+            marcas = []
+            if b["id"] == seg:
+                marcas.append(f"seguindo com {nome}")
+            elif b["id"] == fav and nome and not seg:
+                marcas.append(f"seguida por {nome}")
+            it = QListWidgetItem(b["nome"] + (f"\n({', '.join(marcas)})" if marcas else ""))
+            if b["id"] == fav:
+                it.setIcon(icone_estrela(True))
+                it.setForeground(QColor(tema.OURO_CLARO))
+            it.setToolTip(f"{b['fonte']} · importada em {b.get('importado', '')}")
+            self.lista.addItem(it)
+            if b["id"] == (atual or seg or fav):
+                alvo = i
+        self.lista.blockSignals(False)
+        nm = self.ctx.personagem()
+        self.bt_seguir.setEnabled(bool(nm))
+        if self.lista_b:
+            self.lista.setCurrentRow(alvo)
+            self._mostrar(alvo)
+        else:
+            self.titulo.setText("Nenhuma build importada")
+            self.txt.setHtml(f"<p style='color:{tema.APAGADO}'>Cole à esquerda o link de um planner do Maxroll "
+                             "(ex.: maxroll.gg/poe2/planner/…) ou um código/link do Path of Building.</p>")
+
+    def importar(self):
+        txt = self.ed.text().strip()
+        if not txt:
+            return
+        self.bt_imp.setEnabled(False)
+        self.bt_imp.setText("Importando…")
+        self._t = Tarefa(lambda: B.salvar(B.importar(txt)), self)
+        self._t.ok.connect(self._importou)
+        self._t.falha.connect(self._falhou)
+        self._t.start()
+
+    def _importou(self, b):
+        self.bt_imp.setEnabled(True)
+        self.bt_imp.setText("Importar")
+        self.ed.clear()
+        if not self.ctx.perfil.get("favorita"):
+            self.ctx.esquecer_build_cache()
+            self.ctx.favoritar(b["id"])
+            self.mudou.emit()
+        self.recarregar(b["id"])
+
+    def _falhou(self, msg):
+        self.bt_imp.setEnabled(True)
+        self.bt_imp.setText("Importar")
+        QMessageBox.warning(self, "Importar build", msg)
+
+    def _atual(self):
+        i = self.lista.currentRow()
+        return self.lista_b[i] if 0 <= i < len(self.lista_b) else None
+
+    def _indices(self):
+        return max(0, self.cb_perfil.currentIndex()), max(0, self.cb_arv.currentIndex())
+
+    def seguir(self):
+        b = self._atual()
+        nome = self.ctx.personagem()
+        if not b or not nome:
+            return
+        if (self.ctx.perfil["seguindo"].get(nome) or {}).get("id") == b["id"]:
+            self.ctx.parar_de_seguir(nome)
+        else:
+            self.ctx.seguir(b["id"], *self._indices(), nome=nome)
+        self.recarregar(b["id"])
+        self.mudou.emit()
+
+    def favoritar(self):
+        b = self._atual()
+        if not b:
+            return
+        self.ctx.favoritar(b["id"], *self._indices())
+        self.recarregar(b["id"])
+        self.mudou.emit()
+
+    def apagar(self):
+        b = self._atual()
+        if not b:
+            return
+        if QMessageBox.question(self, "Apagar build", f"Apagar “{b['nome']}” da sua lista?") != QMessageBox.Yes:
+            return
+        self.ctx.apagar_build(b["id"])
+        self.recarregar()
+        self.mudou.emit()
+
+    def _botoes(self, b):
+        fav = (self.ctx.perfil.get("favorita") or {}).get("id") == b["id"]
+        self.bt_fav.setText("Tirar dos favoritos" if fav else "Favoritar")
+        self.bt_fav.setIcon(icone_estrela(fav))
+        nome = self.ctx.personagem()
+        seg = (self.ctx.perfil["seguindo"].get(nome) or {}).get("id") == b["id"]
+        self.bt_seguir.setText(f"Parar de seguir com {nome}" if seg else (f"Seguir com {nome}" if nome else "Seguir"))
+
+    # ---------- detalhes ----------
+    def _mostrar(self, i):
+        b = self._atual()
+        if not b:
+            return
+        self.titulo.setText(b["nome"])
+        asc = ""
+        if self.ctx.arvore and b.get("asc_id"):
+            asc = " · ".join(x for x in self.ctx.arvore.ascensoes.get(b["asc_id"], ("", "")) if x)
+        asc = asc or " · ".join(x for x in (b.get("classe"), b.get("ascensao")) if x)
+        link = f" · <a href='{b['url']}'>abrir original</a>" if b.get("url") else ""
+        self.lb_info.setText(f"{b['fonte']}{(' · ' + asc) if asc else ''}{link}")
+        self._botoes(b)
+        ent = next((e for e in (self.ctx.perfil["seguindo"].get(self.ctx.personagem()), self.ctx.perfil.get("favorita"))
+                    if e and e.get("id") == b["id"]), {})
+        self.cb_perfil.blockSignals(True)
+        self.cb_perfil.clear()
+        for p in b["perfis"]:
+            self.cb_perfil.addItem(p["nome"])
+        self.cb_perfil.setCurrentIndex(min(ent.get("perfil", 0), self.cb_perfil.count() - 1))
+        self.cb_perfil.blockSignals(False)
+        self._trocar_perfil(self.cb_perfil.currentIndex(), arv=ent.get("arvore", 0))
+
+    def _trocar_perfil(self, i, arv=0):
+        b = self._atual()
+        if not b or i < 0:
+            return
+        p = b["perfis"][i]
+        self.cb_arv.blockSignals(True)
+        self.cb_arv.clear()
+        for a in p["arvores"]:
+            self.cb_arv.addItem(a["nome"] or "Árvore")
+        self.cb_arv.setCurrentIndex(min(arv, max(0, self.cb_arv.count() - 1)))
+        self.cb_arv.blockSignals(False)
+        self._render()
+
+    def _render(self, *_):
+        b = self._atual()
+        if not b:
+            return
+        ip = max(0, self.cb_perfil.currentIndex())
+        p = b["perfis"][ip]
+        if self.cb_arv.currentIndex() >= 0 and self.ctx.atualizar_indices(b["id"], ip, self.cb_arv.currentIndex()):
+            self.mudou.emit()
+        a = self.ctx.arvore
+        partes = []
+        plano = p["arvores"][self.cb_arv.currentIndex()] if p["arvores"] and self.cb_arv.currentIndex() >= 0 else None
+        if a and plano:
+            pegos = self.ctx.pegos_sids()
+            pr = B.progresso(a, plano, pegos)
+            self.barra.setMaximum(max(1, len(pr["alvo"])))
+            self.barra.setValue(len(pr["feitos"]))
+            self.barra.show()
+            prox = []
+            for r in pr["remover"][:8]:
+                prox.append(f"<li><span style='color:{tema.VERMELHO}'>Tirar</span> {html.escape(a.nos[r].nome)}</li>")
+            for sid, mot in pr["proximos"][:12]:
+                n = a.nos[sid]
+                cor = tema.OURO_CLARO if n.tipo in ("notavel", "keystone") else tema.BEGE
+                prox.append(f"<li><span style='color:{cor}'>{html.escape(n.nome)}</span>"
+                            f"{' <i>(respec)</i>' if mot else ''}</li>")
+            if prox:
+                partes.append("<h3>Próximos pontos</h3><ol>" + "".join(prox) + "</ol>")
+            elif pr["alvo"]:
+                partes.append(f"<h3>Árvore</h3><p style='color:{tema.VERDE}'>Você já tem todos os pontos desta fase.</p>")
+            if pr["fora"]:
+                partes.append(f"<p style='color:{tema.APAGADO}'>{len(pr['fora'])} ponto(s) seus não estão no plano: "
+                              + ", ".join(html.escape(a.nos[s].nome) for s in list(pr["fora"])[:10]) + "</p>")
+        else:
+            self.barra.hide()
+        # gemas
+        ato = (self.ctx.estado_log().ato if self.ctx.estado_log() else None)
+        if p["gemas"]:
+            partes.append("<h3>Gemas</h3>")
+            for et in p["gemas"]:
+                atual = ato and re.search(rf"\bAct\s*{ato}\b|\bAto\s*{ato}\b", et["etapa"], re.I)
+                cab = html.escape(et["etapa"]) + (f" <span style='color:{tema.VERDE}'>(você está aqui)</span>" if atual else "")
+                linhas = []
+                for g in et["grupos"]:
+                    skill = [x for x in g if x.get("tipo") != "suporte"]
+                    sup = [x for x in g if x.get("tipo") == "suporte"]
+                    principal = ", ".join(html.escape(x["nome"]) for x in skill) or html.escape(g[0]["nome"])
+                    linha = f"<b>{principal}</b>"
+                    if sup:
+                        linha += f" <span style='color:{tema.APAGADO}'>+ " + ", ".join(html.escape(x["nome"]) for x in sup) + "</span>"
+                    linhas.append(f"<li>{linha}</li>")
+                partes.append(f"<h4 style='margin-bottom:2px'>{cab}</h4><ul>{''.join(linhas)}</ul>")
+        if p["itens"]:
+            partes.append("<h3>Itens</h3><table>" + "".join(
+                f"<tr><td style='color:{tema.APAGADO}'>{html.escape(i['slot'])}</td>"
+                f"<td style='color:{tema.COR_RARIDADE.get({'rare': 'raro', 'unique': 'unico', 'magic': 'magico'}.get((i.get('raridade') or '').lower(), 'normal'), tema.BEGE)}'>"
+                f"{html.escape(i['titulo'])}</td></tr>" for i in p["itens"]) + "</table>")
+        if p.get("stats"):
+            chaves = ["Life", "EnergyShield", "Mana", "Spirit", "FireResist", "ColdResist", "LightningResist", "ChaosResist",
+                      "TotalDPS", "CombinedDPS", "Evasion", "Armour"]
+            ls = [f"<tr><td style='color:{tema.APAGADO}'>{k}</td><td>{html.escape(str(p['stats'][k]))}</td></tr>"
+                  for k in chaves if k in p["stats"]]
+            if ls:
+                partes.append("<h3>Metas da build (Path of Building)</h3><table>" + "".join(ls) + "</table>")
+        notas = p.get("notas") or b.get("notas")
+        if notas:
+            partes.append("<h3>Notas do autor</h3><p style='white-space:pre-wrap'>" + html.escape(notas[:4000]) + "</p>")
+        self.txt.setHtml("".join(partes))
+
+    def _ver_arvore(self):
+        b = self._atual()
+        if b and self.ctx.escolha_build()[0] and self.ctx.escolha_build()[0].get("id") != b["id"]:
+            self.seguir()
+        elif b and not self.ctx.escolha_build()[0]:
+            self.seguir()
+        self.ver_arvore.emit()
+
+    def _o_que_melhorar(self):
+        b = self._atual()
+        self.perguntar.emit("Compare o meu personagem atual com a build que estou seguindo. Diga, em ordem de prioridade: "
+                            "1) os próximos pontos da árvore; 2) gemas e suportes que faltam para o meu ato; "
+                            "3) o que procurar de equipamento e quais metas (vida, resistências, dano) atingir agora.")

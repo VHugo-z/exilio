@@ -1,0 +1,215 @@
+"""Aba Gemas: a ordem certinha de gemas da build seguida (favorita ou do personagem), etapa por etapa,
+com a etapa atual marcada pelo nível do personagem e o que muda de uma etapa para a outra."""
+import html
+import re
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QHBoxLayout, QTextBrowser, QVBoxLayout, QWidget
+
+from . import gemas_db as GDB
+from . import tema
+
+COR_SKILL = "#e8c97a"
+COR_SUP = "#8fb0d8"
+NIVEL_ATO = {1: 1, 2: 16, 3: 33, 4: 46, 5: 54, 6: 60}
+NIVEL_PERFIL = {"mapping": 65, "maps": 65, "atlas": 65, "endgame": 75, "end game": 75, "late": 85}
+
+
+def nome_gema(n):
+    """'Martial Tempo Two' -> 'Martial Tempo (2ª cópia)'."""
+    for fim, txt in ((" Two", " (2ª cópia)"), (" Three", " (3ª cópia)")):
+        if n.endswith(fim):
+            return n[: -len(fim)] + txt
+    return n
+
+
+def nivel_da_etapa(etapa, perfil, anterior):
+    """Nível mínimo de uma etapa, pelo nome dela ('Level 6-14', 'Act 2', 'Ice Shot Swap Level 31').
+    Nunca volta para trás: as etapas vêm em ordem."""
+    return max(anterior, _nivel(etapa.lower(), (perfil or "").lower(), anterior))
+
+
+def _nivel(t, perfil, anterior):
+    if (m := re.search(r"(?:level|lvl|lv|nível|nivel)\s*(\d+)", t)):
+        return int(m.group(1))
+    if (m := re.search(r"(?:act|ato)\s*(\d+)", t)):
+        return NIVEL_ATO.get(int(m.group(1)), anterior)
+    if "interlude" in t or "interlúdio" in t:
+        return 54
+    if "campaign" in t or "campanha" in t:
+        return anterior
+    if (m := re.search(r"\b(\d+)\s*[-–]\s*\d+\b", t)):
+        return int(m.group(1))
+    for chave, nv in NIVEL_PERFIL.items():
+        if chave in t:
+            return nv
+    for chave, nv in NIVEL_PERFIL.items():
+        if chave in perfil:
+            return nv
+    return anterior
+
+
+def etapas(build):
+    """Todas as etapas de gemas da build, em ordem: [{perfil, etapa, nivel, grupos}]."""
+    out, nv = [], 1
+    for p in build.get("perfis", []):
+        for g in p.get("gemas", []):
+            if not g.get("grupos"):
+                continue
+            nv = nivel_da_etapa(g["etapa"], p.get("nome", ""), nv)
+            out.append({"perfil": p.get("nome", ""), "etapa": g["etapa"] or p.get("nome", ""), "nivel": nv,
+                        "grupos": g["grupos"]})
+    return out
+
+
+def _bolinha(gm):
+    """Bolinha na cor da gema (vermelha força, verde destreza, azul inteligência), como no jogo."""
+    cor = gm.get("cor")
+    if cor is None:
+        return ""
+    return f"<span style='color:{GDB.COR.get(cor, tema.BEGE)}'>●</span> "
+
+
+def _chave(grupo):
+    return grupo[0]["nome"] if grupo else ""
+
+
+class AbaGemas(QWidget):
+    def __init__(self, ctx):
+        super().__init__()
+        self.ctx = ctx
+        raiz = QHBoxLayout(self)
+        raiz.setContentsMargins(6, 6, 6, 6)
+        raiz.setSpacing(10)
+
+        esq = tema.Moldura()
+        esq.setFixedWidth(380)
+        v = QVBoxLayout(esq)
+        v.setContentsMargins(6, 6, 6, 6)
+        v.addWidget(tema.Secao("Ordem para pegar"))
+        self.lb_build = tema.Rotulo("", tema.BEGE, 10.5, versalete=False)
+        self.lb_build.setWordWrap(True)
+        self.lb_build.setTextFormat(Qt.RichText)
+        v.addWidget(self.lb_build)
+        self.ordem = QTextBrowser()
+        v.addWidget(self.ordem, 1)
+        raiz.addWidget(esq)
+
+        dir_ = tema.Moldura()
+        v2 = QVBoxLayout(dir_)
+        v2.setContentsMargins(6, 6, 6, 6)
+        v2.addWidget(tema.Secao("Montagem por etapa"))
+        self.lb_dica = tema.Rotulo(
+            "Cada linha é uma habilidade: a gema principal em dourado e, depois da seta, as gemas de suporte que vão "
+            "nela. Em verde o que entra de novo naquela etapa; riscado o que sai. Na ordem, a bolinha é a cor da gema "
+            "e o tier diz qual gema sem lapidação você precisa: tier mais alto só sai de gema sem lapidação de nível maior.", tema.APAGADO, 9.5, versalete=False)
+        self.lb_dica.setWordWrap(True)
+        v2.addWidget(self.lb_dica)
+        self.etapas = QTextBrowser()
+        v2.addWidget(self.etapas, 1)
+        raiz.addWidget(dir_, 1)
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self.atualizar()
+
+    def atualizar(self):
+        nome = self.ctx.personagem()
+        ent, tipo = self.ctx.escolha_build(nome)
+        if not ent:
+            self.lb_build.setText(f"<span style='color:{tema.APAGADO}'>Nenhuma build seguida. Importe um guia na aba "
+                                  "Builds e marque como favorita (estrela) ou siga com este personagem.</span>")
+            self.ordem.setHtml("")
+            self.etapas.setHtml("")
+            return
+        b = self.ctx.builds()[ent["id"]]
+        lista = etapas(b)
+        info = self.ctx.info_personagem(nome) if nome else {}
+        nivel = int(info.get("nivel") or 0)
+        atual = max([i for i, et in enumerate(lista) if et["nivel"] <= max(nivel, 1)], default=0)
+        self.lb_build.setText(
+            f"<span style='color:{tema.AZUL}'>{'Favorita' if tipo == 'favorita' else 'Seguindo'}:</span> "
+            f"<b>{html.escape(b['nome'])}</b><br>{html.escape(nome or 'Sem personagem')} · nível "
+            f"<span style='color:{tema.OURO_CLARO}'>{nivel or '?'}</span>"
+            + (f" · etapa atual: <b style='color:{tema.VERDE}'>{html.escape(lista[atual]['etapa'])}</b>" if lista else ""))
+        if not lista:
+            self.ordem.setHtml(f"<p style='color:{tema.APAGADO}'>Esta build não traz gemas. Os planners do Maxroll e os "
+                               "códigos do Path of Building com gemas trazem.</p>")
+            self.etapas.setHtml("")
+            return
+        self._ordem(lista, atual)
+        self._etapas(lista, atual)
+
+    # ---------- coluna da esquerda: primeira vez que cada gema aparece ----------
+    def _ordem(self, lista, atual):
+        vistos, linhas, n = set(), [], 0
+        for i, et in enumerate(lista):
+            novas = []
+            for g in et["grupos"]:
+                for j, gm in enumerate(g):
+                    k = gm["nome"]
+                    if k in vistos:
+                        continue
+                    vistos.add(k)
+                    novas.append((gm, g[0]["nome"] if j else None))
+            if not novas:
+                continue
+            if i < atual:
+                estado, cor_et = "já deveria ter", tema.APAGADO
+            elif i == atual:
+                estado, cor_et = "agora", tema.VERDE
+            else:
+                estado, cor_et = f"a partir do nível {et['nivel']}", tema.BEGE
+            ancora = "<a name='aqui'></a>" if i == atual else ""
+            linhas.append(f"{ancora}<div style='margin:8px 0 3px 0; color:{cor_et}'><b>{html.escape(et['etapa'])}</b>"
+                          f" <span style='font-size:9pt'>· {estado}</span></div>")
+            for gm, em in novas:
+                n += 1
+                sup = gm.get("tipo") == "suporte"
+                cor = COR_SUP if sup else COR_SKILL
+                apagar = i < atual
+                txt = (f"<span style='color:{tema.APAGADO}'>{n:>2}.</span> {_bolinha(gm)}"
+                       f"<span style='color:{tema.APAGADO if apagar else cor}'>{html.escape(nome_gema(gm['nome']))}</span>"
+                       + (f" <span style='color:{tema.APAGADO}; font-size:8.5pt'>tier {gm['tier']}</span>" if gm.get("tier") else ""))
+                if sup:
+                    txt += f" <span style='color:{tema.APAGADO}; font-size:9pt'>suporte{(' em ' + html.escape(nome_gema(em))) if em else ''}</span>"
+                linhas.append(f"<div style='margin-left:6px'>{txt}</div>")
+        self.ordem.setHtml("".join(linhas))
+        self.ordem.scrollToAnchor("aqui")
+
+    # ---------- coluna da direita: montagem completa e o que muda ----------
+    def _etapas(self, lista, atual):
+        h, ant = [], {}
+        for i, et in enumerate(lista):
+            grupos = {_chave(g): [x["nome"] for x in g[1:]] for g in et["grupos"]}
+            if i == atual:
+                cab = f"<a name='aqui'></a><span style='color:{tema.VERDE}'>VOCÊ ESTÁ AQUI</span> · "
+                fundo = "background-color:#2a2416;"
+            elif i < atual:
+                cab, fundo = f"<span style='color:{tema.APAGADO}'>feito</span> · ", ""
+            else:
+                cab, fundo = f"<span style='color:{tema.APAGADO}'>nível {et['nivel']}+</span> · ", ""
+            perfil = f" <span style='color:{tema.APAGADO}; font-size:9pt'>({html.escape(et['perfil'])})</span>" if et["perfil"] else ""
+            h.append(f"<table width='100%' cellpadding='6' style='{fundo} margin-bottom:6px'><tr><td>"
+                     f"<div style='font-size:9.5pt'>{cab}<b style='color:{tema.OURO_CLARO}; font-size:12pt'>"
+                     f"{html.escape(et['etapa'])}</b>{perfil}</div>")
+            for skill, sups in grupos.items():
+                nova = i > 0 and skill not in ant
+                cor = tema.VERDE if nova else COR_SKILL
+                partes = []
+                for s in sups:
+                    novo_sup = i > 0 and (skill not in ant or s not in ant[skill])
+                    partes.append(f"<span style='color:{tema.VERDE if novo_sup else COR_SUP}'>{html.escape(nome_gema(s))}</span>")
+                saem = [s for s in ant.get(skill, []) if s not in sups]
+                partes += [f"<s style='color:#a0503c'>{html.escape(nome_gema(s))}</s>" for s in saem]
+                h.append(f"<div style='margin:3px 0'><b style='color:{cor}'>{html.escape(nome_gema(skill))}</b>"
+                         + (f" <span style='color:{tema.APAGADO}'>→</span> " + ", ".join(partes) if partes else "")
+                         + (f" <span style='color:{tema.VERDE}; font-size:9pt'>nova</span>" if nova else "") + "</div>")
+            saiu = [s for s in ant if s not in grupos]
+            if i > 0 and saiu:
+                h.append(f"<div style='margin-top:4px; color:#a0503c; font-size:9.5pt'>Sai: "
+                         + ", ".join(f"<s>{html.escape(nome_gema(s))}</s>" for s in saiu) + "</div>")
+            h.append("</td></tr></table>")
+            ant = grupos
+        self.etapas.setHtml("".join(h))
+        self.etapas.scrollToAnchor("aqui")

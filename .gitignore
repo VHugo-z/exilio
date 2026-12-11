@@ -1,0 +1,18 @@
+# ambiente e compilação
+.venv/
+__pycache__/
+*.pyc
+build/
+dist/
+dist_novo/
+build_instalador_tmp/
+instalador_saida/
+*.spec
+build.log
+instalador/_versao.py
+
+# dados de quem usa o app (builds, personagens, preços, ajustes)
+dados/
+
+# logo oficial do jogo (marca da GGG): fica fora do repositório
+forja/recursos/logo.png
