@@ -484,13 +484,13 @@ class Overlay(QWidget):
         self.bt_ia.setEnabled(False)
         self.ia = Conselheiro(self.ctx.cfg, pergunta, ctx, parent=self)
         self.ia.pedaco.connect(self._ia_pedaco)
-        self.ia.status.connect(lambda s: self.txt_ia.setMarkdown(self._ia_texto + f"\n\n_{s}_"))
+        self.ia.status.connect(lambda s: tema.markdown_destacado(self.txt_ia, self._ia_texto + f"\n\n_{s}_"))
         self.ia.terminou.connect(self._ia_fim)
         self.ia.start()
 
     def _ia_pedaco(self, s):
         self._ia_texto += s
-        self.txt_ia.setMarkdown(self._ia_texto)
+        tema.markdown_destacado(self.txt_ia, self._ia_texto)
         sb = self.txt_ia.verticalScrollBar()
         sb.setValue(sb.maximum())
 
@@ -499,7 +499,7 @@ class Overlay(QWidget):
         if erro and not texto:
             self.txt_ia.setMarkdown(f"**Erro:** {erro}")
         elif texto:
-            self.txt_ia.setMarkdown(texto)
+            tema.markdown_destacado(self.txt_ia, texto + ("\n\n" + tema.LEGENDA_DESTAQUE if "⟦" in texto else ""))
 
     def parar_ia(self):
         if self.ia and self.ia.isRunning():

@@ -69,19 +69,25 @@ VERMELHO_FALTA = "#c4524a"
 CSS_LINKS = "a { text-decoration: none; }"
 
 
-def _status(nome, tem):
+def chave(nome, skill=None):
+    """Cada suporte é uma gema própria em cada habilidade: Brutality em Viper Strike e Brutality em Shrapnel Trap
+    são duas gemas. A habilidade principal é marcada pelo nome."""
+    return f"{skill} > {nome}" if skill else nome
+
+
+def _status(k, tem):
     """Bolinha clicável: verde = você já tem a gema, vermelha = ainda falta."""
     cor = VERDE_TEM if tem else VERMELHO_FALTA
-    return f"<a href='gema:{quote(nome)}'><span style='color:{cor}'>●</span></a> "
+    return f"<a href='gema:{quote(k)}'><span style='color:{cor}'>●</span></a> "
 
 
-def _nome_link(nome, cor, negrito=False, riscado=False):
+def _nome_link(nome, cor, negrito=False, riscado=False, k=None):
     t = html.escape(nome_gema(nome))
     if negrito:
         t = f"<b>{t}</b>"
     if riscado:
         t = f"<s>{t}</s>"
-    return f"<a href='gema:{quote(nome)}'><span style='color:{cor}'>{t}</span></a>"
+    return f"<a href='gema:{quote(k or nome)}'><span style='color:{cor}'>{t}</span></a>"
 
 
 def _chave(grupo):
@@ -185,7 +191,8 @@ class AbaGemas(QWidget):
             self.etapas.setHtml("")
             return
         tenho = self._tenho()
-        da_etapa = {gm["nome"] for g in lista[atual]["grupos"] for gm in g}
+        da_etapa = {chave(gm["nome"], g[0]["nome"] if j else None)
+                    for g in lista[atual]["grupos"] for j, gm in enumerate(g)}
         falta = len(da_etapa - tenho)
         self.lb_build.setText(self.lb_build.text() + "<br>" + (
             f"<span style='color:{VERDE_TEM}'>Você tem todas as gemas desta etapa.</span>" if not falta else
@@ -201,7 +208,7 @@ class AbaGemas(QWidget):
             novas = []
             for g in et["grupos"]:
                 for j, gm in enumerate(g):
-                    k = gm["nome"]
+                    k = chave(gm["nome"], g[0]["nome"] if j else None)
                     if k in vistos:
                         continue
                     vistos.add(k)
@@ -215,7 +222,7 @@ class AbaGemas(QWidget):
             else:
                 estado, cor_et = f"a partir do nível {et['nivel']}", tema.BEGE
             ancora = "<a name='aqui'></a>" if i == atual else ""
-            nomes = [gm["nome"] for gm, _ in novas]
+            nomes = [chave(gm["nome"], em) for gm, em in novas]
             todas = all(x in tenho for x in nomes)
             marcar = (f" <a href='etapa:{quote(chr(31).join(nomes))}'><span style='color:{tema.APAGADO}; font-size:8.5pt'>"
                       f"({'desmarcar todas' if todas else 'tenho todas'})</span></a>")
@@ -225,9 +232,10 @@ class AbaGemas(QWidget):
                 n += 1
                 sup = gm.get("tipo") == "suporte"
                 cor = COR_SUP if sup else COR_SKILL
-                tem = gm["nome"] in tenho
-                txt = (f"<span style='color:{tema.APAGADO}'>{n:>2}.</span> {_status(gm['nome'], tem)}"
-                       + _nome_link(gm["nome"], tema.APAGADO if tem else cor)
+                k = chave(gm["nome"], em)
+                tem = k in tenho
+                txt = (f"<span style='color:{tema.APAGADO}'>{n:>2}.</span> {_status(k, tem)}"
+                       + _nome_link(gm["nome"], tema.APAGADO if tem else cor, k=k)
                        + (f" <span style='color:{tema.APAGADO}; font-size:8.5pt'>tier {gm['tier']}</span>" if gm.get("tier") else ""))
                 if sup:
                     txt += f" <span style='color:{tema.APAGADO}; font-size:9pt'>suporte{(' em ' + html.escape(nome_gema(em))) if em else ''}</span>"
@@ -258,7 +266,8 @@ class AbaGemas(QWidget):
                 partes = []
                 for s in sups:
                     novo_sup = i > 0 and (skill not in ant or s not in ant[skill])
-                    partes.append(_status(s, s in tenho) + _nome_link(s, tema.VERDE if novo_sup else COR_SUP))
+                    k = chave(s, skill)
+                    partes.append(_status(k, k in tenho) + _nome_link(s, tema.VERDE if novo_sup else COR_SUP, k=k))
                 saem = [s for s in ant.get(skill, []) if s not in sups]
                 partes += [f"<s style='color:#a0503c'>{html.escape(nome_gema(s))}</s>" for s in saem]
                 h.append(f"<div style='margin:3px 0'>{_status(skill, skill in tenho)}{_nome_link(skill, cor, negrito=True)}"

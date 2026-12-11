@@ -128,7 +128,8 @@ class AbaConselheiro(QWidget):
         if extra and not md:
             self.chat.setHtml(extra)
             return
-        self.chat.setMarkdown("\n".join(md))
+        txt = "\n".join(md)
+        tema.markdown_destacado(self.chat, txt + ("\n\n" + tema.LEGENDA_DESTAQUE if "⟦" in txt else ""))
         sb = self.chat.verticalScrollBar()
         sb.setValue(sb.maximum())
 

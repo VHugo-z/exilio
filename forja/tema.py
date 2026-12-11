@@ -620,3 +620,28 @@ def icone():
     for t in (16, 24, 32, 48, 64, 128, 256):
         ic.addPixmap(quadrado.scaled(t, t, Qt.KeepAspectRatio, Qt.SmoothTransformation))
     return ic
+
+
+# ---------------------------------------------------------------- respostas do conselheiro
+LEGENDA_DESTAQUE = "Em dourado: o que vem da sua build e da sua classe."
+
+
+def markdown_destacado(browser, md):
+    """Mostra o markdown e pinta de dourado os trechos que o conselheiro marcou com ⟦ ⟧ (o que vem da build)."""
+    from PySide6.QtCore import QRegularExpression
+    from PySide6.QtGui import QColor, QFont, QTextCharFormat, QTextCursor
+    browser.setMarkdown(md)
+    doc = browser.document()
+    rx = QRegularExpression("⟦([^⟦⟧]*)⟧")
+    cur = QTextCursor(doc)
+    while True:
+        c = doc.find(rx, cur)
+        if c.isNull():
+            break
+        fmt = QTextCharFormat(c.charFormat())
+        fmt.setBackground(QColor("#3b2f12"))
+        fmt.setForeground(QColor(OURO_CLARO))
+        fmt.setFontWeight(QFont.Bold)
+        c.insertText(c.selectedText()[1:-1], fmt)
+        cur = c
+    return "⟦" in md
