@@ -482,12 +482,19 @@ class AbaPersonagem(QWidget):
         self.ctx.salvar_perfil()
 
     def atualizar_equip(self):
-        self.lista.clear()
         nome = self.ctx.personagem()
-        self.sec_equip.setText(f"Equipamento de {nome}" if nome else "Equipamento salvo")
         eq = self.ctx.equipamento()
-        self._foco = self.ctx.foco_equip()
-        atual = getattr(self, "_slot_sel", None)
+        foco = self.ctx.foco_equip()
+        # o log do jogo chama isto a cada poucos segundos: se nada mudou, não mexe na lista nem na dica
+        chave = (nome, repr(sorted(eq.items())), repr(foco))
+        if chave == getattr(self, "_chave_equip", None):
+            return
+        self._chave_equip = chave
+        self._foco = foco
+        atual = getattr(self, "_slot_sel", None)   # lido antes do clear(), que desmarca a lista
+        self.lista.blockSignals(True)
+        self.lista.clear()
+        self.sec_equip.setText(f"Equipamento de {nome}" if nome else "Equipamento salvo")
         for slot in SLOTS:
             if slot in eq:
                 it = ler(eq[slot])
@@ -503,12 +510,14 @@ class AbaPersonagem(QWidget):
                 self.lista.addItem(li)
         if not eq and not self._foco:
             self.lista.addItem("Nada salvo para este personagem ainda.")
+        sel = None
         for i in range(self.lista.count()):
             if self.lista.item(i).data(Qt.UserRole) == atual:
                 self.lista.setCurrentRow(i)
+                sel = self.lista.item(i)
                 break
-        else:
-            self._mostrar_foco(None)
+        self.lista.blockSignals(False)
+        self._mostrar_foco(sel)
 
     def _mostrar_foco(self, li):
         slot = li.data(Qt.UserRole) if li else None
