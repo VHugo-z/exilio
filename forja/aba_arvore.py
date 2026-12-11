@@ -63,6 +63,7 @@ class AbaArvore(QWidget):
         centro.addLayout(self.pilha, 1)
         legenda = tema.Rotulo("", tema.APAGADO, 9.5, versalete=False)
         legenda.setTextFormat(Qt.RichText)
+        legenda.setWordWrap(True)   # quebra a linha em telas estreitas em vez de alargar a janela
         legenda.setText("<span style='color:#d4a94e'>■</span> pego &nbsp; <span style='color:#4f7fb5'>■</span> plano da build &nbsp; "
                         "<span style='color:#78dc6e'>■</span> próximos &nbsp; <span style='color:#efe6c8'>■</span> caminho &nbsp; "
                         "<span style='color:#ffd650'>■</span> busca &nbsp; <span style='color:#46d7c3'>■</span> rascunho &nbsp; <span style='color:#dc503c'>■</span> tirar &nbsp; <span style='color:#d0614f'>F</span>/<span style='color:#79c26a'>D</span>/<span style='color:#6f9ee0'>I</span> atributo da build &nbsp;&nbsp; Clique: detalhes · clique duplo: pegar/soltar · botão direito: menu · roda: zoom")
@@ -71,7 +72,7 @@ class AbaArvore(QWidget):
 
         # ---- painel lateral
         lado = tema.Moldura()
-        lado.setFixedWidth(370)
+        tema.lateral(lado, 288, 370)   # largura acompanha a janela (encolhe em telas pequenas)
         v = QVBoxLayout(lado)
         v.setContentsMargins(4, 4, 4, 4)
         v.setSpacing(5)

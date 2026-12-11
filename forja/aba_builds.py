@@ -50,7 +50,7 @@ class AbaBuilds(QWidget):
 
         # ---- lista de builds
         esq = tema.Moldura()
-        esq.setFixedWidth(330)
+        tema.lateral(esq, 257, 330)   # largura acompanha a janela (encolhe em telas pequenas)
         v = QVBoxLayout(esq)
         v.setContentsMargins(12, 10, 12, 12)
         v.addWidget(tema.Secao("Importar build"))

@@ -314,6 +314,24 @@ class BotaoFechar(QAbstractButton):
         self.update()
 
 
+_LATERAIS = []
+
+
+def lateral(w, minimo, maximo):
+    """Painel lateral com largura entre mínimo (janela de 900 px) e máximo (janela de 1280 px ou mais)."""
+    _LATERAIS.append((w, minimo, maximo))
+    w.setFixedWidth(maximo)
+
+
+def ajustar_laterais(largura_janela):
+    f = max(0.0, min(1.0, (largura_janela - 900) / (1280 - 900)))
+    for w, mi, ma in _LATERAIS:
+        try:
+            w.setFixedWidth(int(mi + (ma - mi) * f))
+        except RuntimeError:   # painel já destruído
+            pass
+
+
 class BotaoProcurar(QAbstractButton):
     """Botão pequeno com seta circular e texto ao lado (procurar atualização), no estilo dos botões da janela."""
 

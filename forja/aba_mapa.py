@@ -42,7 +42,7 @@ class AbaMapa(QWidget):
 
         # ---- esquerda: área atual
         esq = tema.Moldura()
-        esq.setFixedWidth(430)
+        tema.lateral(esq, 335, 430)   # largura acompanha a janela (encolhe em telas pequenas)
         v = QVBoxLayout(esq)
         v.setContentsMargins(6, 6, 6, 6)
         v.addWidget(tema.Secao("Onde você está"))

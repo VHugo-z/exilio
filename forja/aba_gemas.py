@@ -83,7 +83,7 @@ class AbaGemas(QWidget):
         raiz.setSpacing(10)
 
         esq = tema.Moldura()
-        esq.setFixedWidth(380)
+        tema.lateral(esq, 296, 380)   # largura acompanha a janela (encolhe em telas pequenas)
         v = QVBoxLayout(esq)
         v.setContentsMargins(6, 6, 6, 6)
         v.addWidget(tema.Secao("Ordem para pegar"))

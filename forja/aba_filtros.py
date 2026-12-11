@@ -33,7 +33,7 @@ class Chao(QWidget):
         self._caixas = []
         self._fundo = None
         self.setMouseTracking(True)
-        self.setMinimumHeight(420)
+        self.setMinimumHeight(200)
 
     def definir(self, itens):
         self.itens = itens
@@ -75,15 +75,32 @@ class Chao(QWidget):
             p.setFont(tema.fonte(12, versalete=False))
             p.drawText(self.rect(), Qt.AlignCenter, "Escolha um filtro na lista")
             return
-        cols = 3 if self.width() > 640 else 2
+        # escolhe colunas e tamanho de letra medindo os nomes, para nada encostar em telas pequenas
+        maior = 0
+        for it, v in mostrar:
+            f = QFont(tema.FONTE)
+            f.setPixelSize(int(7 + v["fonte"] * 0.3))
+            f.setCapitalization(QFont.SmallCaps)
+            maior = max(maior, QFontMetrics(f).horizontalAdvance(it["rotulo"]) + 14)
+        melhor = None
+        for c in range(2, 6):
+            lin = -(-len(mostrar) // c)
+            alt = (self.height() - 30) / lin
+            esc = min(1.0, alt / 34, (self.width() / c - 34) / max(1, maior))
+            nota = esc + (0.06 if c == 3 else 0)    # 3 colunas parece mais com o chão do jogo
+            if melhor is None or nota > melhor[0] + 0.02:
+                melhor = (nota, c, esc)
+        self._escala = max(0.6, melhor[2])
+        cols = melhor[1]
         larg_col = self.width() / cols
         linhas = (len(mostrar) + cols - 1) // cols
-        alt_lin = max(34.0, (self.height() - 30) / max(1, linhas))
+        alt_lin = (self.height() - 30) / max(1, linhas)
         rnd = random.Random(3)
         pos = []
         for n, (it, v) in enumerate(mostrar):
             c, l = n % cols, n // cols
-            cx = larg_col * c + larg_col / 2 + rnd.uniform(-larg_col * 0.15, larg_col * 0.15)
+            folga = max(0.0, (larg_col - 34 - maior * self._escala) / 2)   # espalha só o que sobra na coluna
+            cx = larg_col * c + larg_col / 2 + 8 + rnd.uniform(-folga, folga)
             cy = 22 + alt_lin * l + alt_lin / 2
             pos.append((it, v, cx, cy))
         for it, v, cx, cy in pos:          # feixes primeiro, para ficarem atrás de todos os nomes
@@ -91,6 +108,10 @@ class Chao(QWidget):
                 self._feixe(p, v, cx, cy - 10)
         for it, v, cx, cy in pos:
             self._rotulo(p, it, v, cx, cy)
+        p.setFont(tema.fonte(9, versalete=False))
+        p.setPen(QColor(tema.APAGADO))
+        p.drawText(self.rect().adjusted(6, 4, -8, -3), Qt.AlignRight | Qt.AlignTop,
+                   "Passe o mouse num item para ver os detalhes")
         p.end()
 
     def _feixe(self, p, v, cx, topo):
@@ -108,7 +129,7 @@ class Chao(QWidget):
         p.fillRect(QRectF(cx - 9, topo - alto * 0.6, 18, alto * 0.6), g)
 
     def _rotulo(self, p, it, v, cx, cy):
-        tam = 7 + v["fonte"] * 0.3
+        tam = (7 + v["fonte"] * 0.3) * getattr(self, "_escala", 1.0)
         f = QFont(tema.FONTE)
         f.setPixelSize(int(tam))
         f.setCapitalization(QFont.SmallCaps)
@@ -209,7 +230,7 @@ class AbaFiltros(QWidget):
         raiz.setSpacing(10)
 
         esq = tema.Moldura()
-        esq.setFixedWidth(360)
+        tema.lateral(esq, 270, 360)   # largura acompanha a janela (encolhe em telas pequenas)
         v = QVBoxLayout(esq)
         v.setContentsMargins(6, 6, 6, 6)
         v.addWidget(tema.Secao("Filtros"))
@@ -383,14 +404,15 @@ class AbaFiltros(QWidget):
         ver = F.versao_do_arquivo(self.atual)
         t = f"<b>{vis} de {len(res)}</b> itens de teste aparecem no chão"
         if esc:
-            t += f"; escondidos: <span style='color:{tema.APAGADO}'>{', '.join(esc)}</span>"
+            mais = f" e mais {len(esc) - 4}" if len(esc) > 4 else ""
+            t += f"; escondidos: <span style='color:{tema.APAGADO}'>{', '.join(esc[:4])}{mais}</span>"
+        self.lb_resumo.setToolTip("Escondidos por este filtro:\n" + "\n".join(esc) if esc else "")
         t += "."
         if desc:
             t += (f"<br><span style='color:{tema.VERMELHO}'>Este filtro não reconhece {len(desc)} item(ns) "
                   f"({', '.join(desc[:4])}): provavelmente está desatualizado para a versão atual do jogo.</span>")
         if ver:
-            t += f"<br><span style='color:{tema.APAGADO}'>Versão do filtro: {ver}</span>"
-        t += (f"<br><span style='color:{tema.APAGADO}'>Aqui no app: passe o mouse num item da prévia para ver se ele tem feixe de luz, som e marca no minimapa.</span>")
+            t += f" <span style='color:{tema.APAGADO}'>Versão do filtro: {ver}.</span>"
         self.lb_resumo.setText(t)
 
     def _ver_esc(self, v):

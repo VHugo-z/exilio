@@ -11,7 +11,7 @@ from PySide6.QtGui import QAction, QColor, QGuiApplication, QPainter, QPen
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGridLayout,
                                QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-                               QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QSizeGrip, QSpinBox, QSplitter,
+                               QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSizeGrip, QSpinBox, QSplitter,
                                QSystemTrayIcon, QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser,
                                QVBoxLayout, QWidget)
 
@@ -261,7 +261,7 @@ class AbaAjustes(QWidget):
         self.ctx = ctx
         c = ctx.cfg
         v = QVBoxLayout(self)
-        v.setContentsMargins(14, 14, 14, 14)
+        v.setContentsMargins(10, 6, 10, 6)
         f = QFormLayout()
         f.setLabelAlignment(Qt.AlignRight)
 
@@ -373,14 +373,72 @@ class AbaAjustes(QWidget):
 
 
 # ====================================================================== janela
+class _SemAlturaPorLargura(QWidget):
+    """Envolve a aba para a rolagem usar a altura mínima dela (e não a "ideal" dos textos que quebram linha);
+    assim a barra de rolagem só aparece quando a aba realmente não cabe."""
+
+    # sem QLayout de propósito: o QScrollArea pergunta ao layout se ele tem altura-por-largura
+    def __init__(self, aba):
+        super().__init__()
+        self.aba = aba
+        aba.setParent(self)
+
+    def minimumSizeHint(self):
+        return self.aba.minimumSizeHint()
+
+    def sizeHint(self):
+        return self.aba.minimumSizeHint()
+
+    def resizeEvent(self, e):
+        self.aba.setGeometry(0, 0, self.width(), self.height())
+        super().resizeEvent(e)
+
+
+class AbasRolaveis(QTabWidget):
+    """Abas que ganham barra de rolagem quando a tela é pequena demais, em vez de encavalar o conteúdo.
+    currentWidget/widget/setCurrentWidget continuam falando da aba em si, não da rolagem."""
+
+    def __init__(self):
+        super().__init__()
+        self._por_rolagem = {}
+        self._por_aba = {}
+
+    def addTab(self, w, nome):
+        r = QScrollArea()
+        r.setWidgetResizable(True)
+        r.setFrameShape(QScrollArea.NoFrame)
+        r.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
+        r.setWidget(_SemAlturaPorLargura(w))
+        self._por_rolagem[r] = w
+        self._por_aba[w] = r
+        return super().addTab(r, nome)
+
+    def widget(self, i):
+        r = super().widget(i)
+        return self._por_rolagem.get(r, r)
+
+    def currentWidget(self):
+        r = super().currentWidget()
+        return self._por_rolagem.get(r, r)
+
+    def setCurrentWidget(self, w):
+        super().setCurrentWidget(self._por_aba.get(w, w))
+
+
 class Janela(QMainWindow):
     def __init__(self, ctx):
         super().__init__()
         self.ctx = ctx
         self.setWindowTitle(f"{APP_NOME} — assistente de Path of Exile 2")
         self.setWindowIcon(tema.icone())
-        self.resize(1280, 820)
-        self.setMinimumSize(1000, 680)
+        # cabe em telas pequenas (ex.: 1366x768 com zoom de 125%): tamanho inicial pela área livre da tela
+        livre = QApplication.primaryScreen().availableGeometry() if QApplication.primaryScreen() else None
+        larg = min(1280, livre.width() - 20) if livre else 1280
+        alt = min(820, livre.height() - 20) if livre else 820
+        self.setMinimumSize(min(900, larg), min(540, alt))
+        self.resize(larg, alt)
+        if livre:
+            self.move(livre.x() + (livre.width() - larg) // 2, livre.y() + (livre.height() - alt) // 2)
         self.setWindowFlag(Qt.FramelessWindowHint)
         self._arrasto = None
         central = tema.Fundo()
@@ -432,7 +490,7 @@ class Janela(QMainWindow):
         fh.addWidget(self.bt_atu)
         self.faixa_atu.hide()
         v.addWidget(self.faixa_atu)
-        self.abas = QTabWidget()
+        self.abas = AbasRolaveis()
         self.a_pers = AbaPersonagem(ctx)
         self.a_arv = AbaArvore(ctx)
         self.a_builds = AbaBuilds(ctx)
@@ -447,6 +505,13 @@ class Janela(QMainWindow):
                      (self.a_cons, "Conselheiro"), (self.a_guia, "Guia"), (self.a_prec, "Preços"), (self.a_aj, "Ajustes")):
             self.abas.addTab(w, n)
         self.abas.tabBar().setFont(tema.fonte(11.5))
+        # caixas de texto e listas podem ficar mais baixas que o padrão do Qt (84 px): ajuda em telas pequenas
+        from PySide6.QtWidgets import QAbstractScrollArea, QGraphicsView
+        for w in (self.a_pers, self.a_arv, self.a_builds, self.a_gemas, self.a_mapa, self.a_filt, self.a_cons,
+                  self.a_guia, self.a_prec, self.a_aj):
+            for c in w.findChildren(QAbstractScrollArea):
+                if not isinstance(c, QGraphicsView) and c.minimumHeight() == 0:
+                    c.setMinimumHeight(44)
         v.addWidget(self.abas, 1)
         grip = QSizeGrip(central)
         grip.setFixedSize(14, 14)
@@ -489,6 +554,10 @@ class Janela(QMainWindow):
     BORDA_RS = 8
     CURSORES = {"l": Qt.SizeHorCursor, "r": Qt.SizeHorCursor, "t": Qt.SizeVerCursor, "b": Qt.SizeVerCursor,
                 "lt": Qt.SizeFDiagCursor, "rb": Qt.SizeFDiagCursor, "rt": Qt.SizeBDiagCursor, "lb": Qt.SizeBDiagCursor}
+
+    def resizeEvent(self, e):
+        tema.ajustar_laterais(self.width())
+        super().resizeEvent(e)
 
     def alternar_max(self):
         self.showNormal() if self.isMaximized() else self.showMaximized()
