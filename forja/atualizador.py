@@ -5,6 +5,7 @@ Exilio.exe novo, confere o SHA-256 publicado junto, e um pequeno script troca o 
 app fecha e abre a versão nova."""
 import hashlib
 import os
+import html
 import re
 import subprocess
 import sys
@@ -39,6 +40,25 @@ def ativo():
     return "/" in REPO and not REPO.startswith("COLOQUE") and getattr(sys, "frozen", False)
 
 
+def _pela_pagina(versao):
+    """Plano B quando a API do GitHub recusa (limite de 60 consultas por hora): lê a página da versão."""
+    url = f"https://github.com/{REPO}/releases/tag/v{versao}"
+    h = requests.get(url, headers=UA, timeout=20)
+    h.raise_for_status()
+    m = re.search(r"SHA-?256[^\n<]{0,40}?\b([0-9a-fA-F]{64})\b", h.text)
+    if not m:
+        return None
+    corpo = re.search(r'data-test-selector="body-content"[^>]*>(.*?)</div>', h.text, re.S)
+    notas = ""
+    if corpo:
+        notas = re.sub(r"(?is)<hr.*$", "", corpo.group(1))
+        notas = re.sub(r"<br\s*/?>|</p>|</li>", "\n", notas)
+        notas = html.unescape(re.sub(r"<[^>]+>", "", notas)).strip()
+    return {"versao": versao, "notas": notas,
+            "url": f"https://github.com/{REPO}/releases/download/v{versao}/Exilio.exe",
+            "sha256": m.group(1).lower(), "tamanho": 0}
+
+
 def conferir(forcar=False):
     """Devolve {'versao','notas','url','sha256','tamanho'} se há versão nova, senão None."""
     if not ativo():
@@ -50,34 +70,52 @@ def conferir(forcar=False):
         pub = None
     if pub and _tupla(pub) <= _tupla(VERSAO):
         return None          # nada novo: nem chega a consultar a API
-    if pub and _tupla(e.get("ultima", {}).get("versao")) < _tupla(pub):
+    guardada = e.get("ultima", {})
+    if pub and _tupla(guardada.get("versao")) == _tupla(pub) and guardada.get("sha256"):
+        forcar = False       # a consulta guardada já é desta versão: não gasta a API
+    elif pub and _tupla(guardada.get("versao")) < _tupla(pub):
         forcar = True        # saiu uma versão depois da consulta guardada
     # só reaproveita a consulta anterior se ela já apontava versão nova (senão pergunta de novo ao GitHub)
-    if not forcar and time.time() - e.get("conferido", 0) < CONFERIR_SEG and "ultima" in e \
+    if not forcar and (pub or time.time() - e.get("conferido", 0) < CONFERIR_SEG) and "ultima" in e \
             and _tupla(e["ultima"].get("versao")) > _tupla(VERSAO):
         rel = e["ultima"]
+    elif pub:
+        try:
+            rel = _pela_api()
+        except requests.RequestException:
+            rel = _pela_pagina(pub)      # API no limite: a página da versão tem o mesmo SHA-256
+        if not rel:
+            return None
+        e.update(conferido=time.time(), ultima=rel)
+        gravar_json(ARQ, e)
     else:
-        r = requests.get(API.format(repo=REPO), headers=UA, timeout=20)
-        if r.status_code == 404:
+        rel = _pela_api()
+        if not rel:
             return None
-        r.raise_for_status()
-        j = r.json()
-        exe = next((a for a in j.get("assets", []) if a["name"].lower() == "exilio.exe"), None)
-        if not exe:
-            return None
-        corpo = j.get("body") or ""
-        sha = (exe.get("digest") or "").replace("sha256:", "")
-        m = re.search(r"SHA-?256[^0-9a-fA-F]*([0-9a-fA-F]{64})", corpo)
-        if m:
-            sha = m.group(1)
-        notas = re.sub(r"(?is)\n*-{3,}.*$", "", corpo).strip()
-        rel = {"versao": j.get("tag_name", "").lstrip("vV"), "notas": notas, "url": exe["browser_download_url"],
-               "sha256": sha.lower(), "tamanho": exe.get("size", 0)}
         e.update(conferido=time.time(), ultima=rel)
         gravar_json(ARQ, e)
     if _tupla(rel["versao"]) > _tupla(VERSAO) and rel.get("sha256"):
         return rel
     return None
+
+
+def _pela_api():
+    r = requests.get(API.format(repo=REPO), headers=UA, timeout=20)
+    if r.status_code == 404:
+        return None
+    r.raise_for_status()
+    j = r.json()
+    exe = next((a for a in j.get("assets", []) if a["name"].lower() == "exilio.exe"), None)
+    if not exe:
+        return None
+    corpo = j.get("body") or ""
+    sha = (exe.get("digest") or "").replace("sha256:", "")
+    m = re.search(r"SHA-?256[^\n<]{0,40}?\b([0-9a-fA-F]{64})\b", corpo)
+    if m:
+        sha = m.group(1)
+    notas = re.sub(r"(?is)\n*-{3,}.*$", "", corpo).strip()
+    return {"versao": j.get("tag_name", "").lstrip("vV"), "notas": notas, "url": exe["browser_download_url"],
+            "sha256": sha.lower(), "tamanho": exe.get("size", 0)}
 
 
 def baixar(rel, progresso=None):

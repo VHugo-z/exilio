@@ -399,6 +399,10 @@ class Janela(QMainWindow):
         cab.addWidget(self.lb_status, 1)
         self.placa = tema.PlacaTitulo(APP_NOME, largura=380)
         cab.addWidget(self.placa)
+        cab.addSpacing(6)
+        self.bt_procurar = tema.BotaoProcurar("Procurar atualização")
+        self.bt_procurar.setToolTip("Confere agora no GitHub se saiu uma versão nova do Exílio")
+        cab.addWidget(self.bt_procurar)
         cab.addStretch(1)
         bmin = tema.BotaoJanela()
         bmin.setToolTip("Minimizar")
@@ -618,6 +622,7 @@ class App:
         self._nova = None
         ATU.limpar_sobras()
         self.janela.bt_atu.clicked.connect(self._atualizar_app)
+        self.janela.bt_procurar.clicked.connect(self._procurar_atualizacao)
         self._t_atu_timer = QTimer()
         self._t_atu_timer.timeout.connect(self._conferir_app)
         self._t_atu_timer.start(10 * 60 * 1000)   # a cada 10 min (pergunta leve, sem limite do GitHub)
@@ -843,6 +848,32 @@ class App:
         self._t_atu = Tarefa(ATU.conferir)
         self._t_atu.ok.connect(self._app_conferido)
         self._t_atu.start()
+
+    def _procurar_atualizacao(self):
+        """Botão "Procurar atualização": confere na hora, sem esperar os 10 minutos."""
+        b = self.janela.bt_procurar
+        if not ATU.ativo():
+            self._aviso_procurar("Só funciona no app instalado")
+            return
+        b.setEnabled(False)
+        b.setText("Procurando...")
+        self._t_proc = Tarefa(lambda: ATU.conferir(forcar=True))
+        self._t_proc.ok.connect(self._procurou)
+        self._t_proc.falha.connect(lambda m: self._aviso_procurar("Sem conexão com o GitHub"))
+        self._t_proc.start()
+
+    def _procurou(self, rel):
+        if rel:
+            self._app_conferido(rel)
+            self._aviso_procurar(f"Versão {rel['versao']} encontrada")
+        else:
+            self._aviso_procurar(f"Você já tem a mais nova ({VERSAO})")
+
+    def _aviso_procurar(self, texto):
+        b = self.janela.bt_procurar
+        b.setText(texto)
+        b.setEnabled(True)
+        QTimer.singleShot(6000, lambda: b.setText("Procurar atualização"))
 
     def _app_conferido(self, rel):
         if not rel:

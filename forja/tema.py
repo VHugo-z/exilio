@@ -314,6 +314,67 @@ class BotaoFechar(QAbstractButton):
         self.update()
 
 
+class BotaoProcurar(QAbstractButton):
+    """Botão pequeno com seta circular e texto ao lado (procurar atualização), no estilo dos botões da janela."""
+
+    def __init__(self, texto, parent=None):
+        super().__init__(parent)
+        self.texto = texto
+        self.setCursor(Qt.PointingHandCursor)
+        self._ajustar()
+
+    def setText(self, t):
+        self.texto = t
+        self._ajustar()
+        self.update()
+
+    def _ajustar(self):
+        from PySide6.QtGui import QFontMetrics
+        self.setFixedSize(30 + QFontMetrics(fonte(9.5)).horizontalAdvance(self.texto) + 6, 26)
+
+    def sizeHint(self):
+        return self.size()
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        t = 22
+        y0 = (self.height() - t) / 2
+        quente = self.underMouse() and self.isEnabled()
+        g = QRadialGradient(QPointF(t * 0.45, y0 + t * 0.38), t * 0.6)
+        g.setColorAt(0, QColor("#4a3c26" if quente else "#33291a"))
+        g.setColorAt(1, QColor("#120e09"))
+        p.setBrush(g)
+        p.setPen(QPen(QColor("#a8884e"), 1.3))
+        p.drawEllipse(QRectF(1.5, y0 + 1.5, t - 3, t - 3))
+        # seta circular
+        cor = QColor(OURO_CLARO if self.isEnabled() else APAGADO)
+        p.setPen(QPen(cor, 1.7, Qt.SolidLine, Qt.RoundCap))
+        p.setBrush(Qt.NoBrush)
+        r = QRectF(t * 0.28, y0 + t * 0.28, t * 0.44, t * 0.44)
+        p.drawArc(r, 60 * 16, 270 * 16)
+        cx, cy = r.center().x() + r.width() / 2 * 0.5, r.top() + r.height() * 0.07
+        p.setBrush(cor)
+        p.setPen(Qt.NoPen)
+        pt = QPainterPath()
+        pt.moveTo(cx + 3.2, cy)
+        pt.lineTo(cx - 1.8, cy - 3.0)
+        pt.lineTo(cx - 1.2, cy + 3.2)
+        pt.closeSubpath()
+        p.drawPath(pt)
+        # texto
+        p.setFont(fonte(9.5))
+        p.setPen(QColor(OURO_CLARO if quente else ("#b89c66" if self.isEnabled() else APAGADO)))
+        p.drawText(QRectF(t + 6, 0, self.width() - t - 6, self.height()), Qt.AlignVCenter | Qt.AlignLeft, self.texto)
+        p.end()
+
+    def enterEvent(self, e):
+        self.update()
+
+    def leaveEvent(self, e):
+        self.update()
+
+
 class BotaoJanela(QAbstractButton):
     """Botão pequeno de minimizar, no mesmo estilo."""
 
