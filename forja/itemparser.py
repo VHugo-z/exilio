@@ -65,6 +65,49 @@ CLASSES = {
 }
 
 # rótulos do jogo em inglês e português
+# nomes da 1.0 em português (o site de trade passou a chamar armadura de corpo de "Peitoral", charm de "Patuá"…)
+CLASSES.update({
+    "peitorais": "armour.chest", "armaduras": "armour.chest", "patuás": "flask.charm", "patuas": "flask.charm",
+    "pedras guia": "map.waystone", "pedras-guia": "map.waystone", "tábuas": "map.tablet",
+    "diários de bordo": "map.logbook", "aprimoramentos": "currency.socketable", "ídolos": "currency.idol",
+    "idols": "currency.idol", "varas de pescar": "weapon.rod",
+})
+_CATEG_NORM = {}   # nome normalizado -> categoria (preenchido com as categorias oficiais do site de trade)
+
+
+def _normalizar_classe(t):
+    """'Peitorais' -> 'peitoral', 'Pedras Guia' -> 'pedra guia', 'Espadas de Uma Mão' -> 'espada de uma mao'."""
+    import unicodedata
+    t = "".join(c for c in unicodedata.normalize("NFD", (t or "").lower()) if unicodedata.category(c) != "Mn")
+    out = []
+    for w in t.split():
+        for fim, troca in (("ais", "al"), ("eis", "el"), ("oes", "ao"), ("aes", "ao"), ("ns", "m"),
+                           ("ies", "y"), ("ves", "f"), ("res", "r"), ("zes", "z"), ("s", "")):
+            if len(w) > 3 and w.endswith(fim):
+                w = w[: -len(fim)] + troca
+                break
+        out.append(w)
+    return " ".join(out)
+
+
+def registrar_categorias(opcoes):
+    """opcoes: [(id da categoria, texto)] das categorias do site de trade (qualquer idioma)."""
+    for cid, txt in opcoes:
+        if cid and txt and "." in cid and cid != "map.barya":   # "Moeda" (barya) confundiria com moedas
+            _CATEG_NORM.setdefault(_normalizar_classe(txt), cid)
+    for nome, cid in CLASSES.items():
+        _CATEG_NORM.setdefault(_normalizar_classe(nome), cid)
+
+
+def categoria_da_classe(classe):
+    c = (classe or "").strip().lower()
+    if c in CLASSES:
+        return CLASSES[c]
+    if not _CATEG_NORM:
+        registrar_categorias([])
+    return _CATEG_NORM.get(_normalizar_classe(c))
+
+
 R_CLASSE = re.compile(r"^(?:Item Class|Classe do Item|Classe de Item)\s*:\s*(.+)$", re.I)
 R_RARIDADE = re.compile(r"^(?:Rarity|Raridade)\s*:\s*(.+)$", re.I)
 R_ILVL = re.compile(r"^(?:Item Level|Nível do Item|Nível de Item)\s*:\s*(\d+)", re.I)
@@ -190,7 +233,7 @@ def ler(txt):
         it.nome, it.base = resto_cab[0], resto_cab[1]
     elif resto_cab:
         it.base = resto_cab[0]
-    it.categoria = CLASSES.get(it.classe.lower())
+    it.categoria = categoria_da_classe(it.classe)
     if it.categoria is None:
         cl = it.classe.lower()
         if "gem" in cl:

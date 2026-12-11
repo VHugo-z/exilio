@@ -717,6 +717,18 @@ class App:
             self._t_cat.start()
 
         self._traduzir_novas()
+        # categorias oficiais do site de trade (en/pt): reconhece classes de item com nome novo (1.0)
+        def categorias():
+            from . import itemparser as IP
+            for idioma in ("en", "pt"):
+                try:
+                    IP.registrar_categorias([(o.get("id"), o.get("text")) for g in self.ctx.trade.dados("filters", idioma)
+                                             for f in g.get("filters", []) if f.get("id") == "category"
+                                             for o in f["option"]["options"]])
+                except Exception as e:
+                    log("categorias", idioma, repr(e))
+        self._t_categ = Tarefa(categorias)
+        self._t_categ.start()
         # nomes das gemas: atualiza 1x por dia (renomeações de patch/1.0)
         self._t_gemas = Tarefa(GDB.atualizar)
         self._t_gemas.ok.connect(lambda mudou: mudou and (self.ctx.esquecer_build_cache(), self.janela.a_builds.recarregar()))
@@ -896,6 +908,17 @@ class App:
         item = ler(txt)
         if not item:
             return
+        if not item.categoria and item.raridade not in ("moeda", "gema", "carta"):
+            # classe com nome desconhecido: acha a base na lista oficial do site e usa o grupo (armadura, arma…)
+            try:
+                for g in self.ctx.trade.dados("items", item.idioma):
+                    if g.get("id") in ("armour", "weapon", "accessory", "flask", "jewel") and \
+                            any(e.get("type") == item.base and not e.get("name") for e in g["entries"]):
+                        item.categoria = g["id"]
+                        log("classe desconhecida:", item.classe, "-> grupo", g["id"])
+                        break
+            except Exception as e:
+                log("grupo da base", repr(e))
         log("item", item.titulo, item.categoria, item.raridade, len(item.mods), "mods")
         self.overlay.mostrar(item, self._hwnd)
 

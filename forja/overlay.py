@@ -21,6 +21,7 @@ SLOT_POR_CATEGORIA = {
     "armour.shield": "Arma secundária / Escudo", "armour.focus": "Arma secundária / Escudo",
     "armour.buckler": "Arma secundária / Escudo", "armour.quiver": "Arma secundária / Escudo",
     "flask.life": "Frasco de vida", "flask.mana": "Frasco de mana", "flask.charm": "Charm 1", "jewel": "Joia 1",
+    "armour": "Peito", "weapon": "Arma principal", "flask": "Frasco de vida",   # classe desconhecida: só o grupo
 }
 
 
