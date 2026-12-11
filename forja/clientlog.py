@@ -143,13 +143,15 @@ class LeitorLog:
             e.recompensas = mem.get("recompensas", {})
             e.incerto = mem.get("incerto", False)
             e.pendentes = mem.get("pendentes", [])
-            precisa_recompensas = "recompensas" not in mem
+            # v2: personagem novo com o mesmo nome de um antigo não herda os bônus do antigo
+            precisa_recompensas = mem.get("recompensas_v", 0) < 2
             e.personagem = mem.get("atual", "")
             e.classe = e.classes.get(e.personagem, "")
             e.nivel = e.niveis.get(e.personagem, 0)
             e.area, e.area_id, e.nivel_area = mem.get("area", ""), mem.get("area_id", ""), mem.get("nivel_area", 0)
         self.pos = inicio
         if inicio and precisa_recompensas:
+            e.recompensas = {}
             self._recompensas_antigas(inicio)
         self._ler_ate_o_fim(historico=True)
         e.mortes_sessao = 0
@@ -161,6 +163,7 @@ class LeitorLog:
     def _recompensas_antigas(self, ate):
         """Versão anterior não guardava recompensas: relê o log só para elas (uma vez)."""
         quem = aid = area = ""
+        niveis = {}
         with open(self.caminho, "rb") as f:
             for b in f.read(ate).split(b"\n"):
                 if b"] : " not in b and b"Generating" not in b and b"[SCENE]" not in b:
@@ -172,7 +175,12 @@ class LeitorLog:
                     n = (m.group(1) or m.group(2) or "").strip()
                     if n and not n.startswith("("):
                         area = n
-                elif (m := R_NIVEL.search(l)) or (m := R_MORTE.search(l)):
+                elif (m := R_NIVEL.search(l)):
+                    quem, nv = m.group(1), int(m.group(3))
+                    if nv <= 2 and niveis.get(quem, 0) > nv:
+                        self.estado.recompensas.pop(quem, None)   # personagem novo com o mesmo nome
+                    niveis[quem] = nv
+                elif (m := R_MORTE.search(l)):
                     quem = m.group(1)
                 if (m := R_RECEBEU.search(l)):
                     quem = m.group(1) or quem
@@ -216,7 +224,7 @@ class LeitorLog:
         gravar_json(ARQ_MEMORIA, {
             "caminho": self.caminho, "pos": self.pos, "atual": e.personagem,
             "alocados": {k: sorted(v) for k, v in e.alocados.items()}, "classes": e.classes, "niveis": e.niveis,
-            "areas": e.areas, "manuais": e.manuais, "recompensas": e.recompensas,
+            "areas": e.areas, "manuais": e.manuais, "recompensas": e.recompensas, "recompensas_v": 2,
             "incerto": e.incerto, "pendentes": e.pendentes,
             "area": e.area, "area_id": e.area_id, "nivel_area": e.nivel_area})
         self._ultimo_salvo = time.time()
@@ -314,6 +322,7 @@ class LeitorLog:
             nome, cls, nv = m.group(1), m.group(2), int(m.group(3))
             if nv <= 2 and e.niveis.get(nome, 0) > nv:
                 e.alocados[nome] = set()   # personagem novo com o mesmo nome
+                e.recompensas.pop(nome, None)
             self._trocar(nome)
             e.classe, e.nivel = cls, nv
             e.classes[nome], e.niveis[nome] = cls, nv
