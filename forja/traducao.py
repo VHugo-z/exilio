@@ -85,7 +85,8 @@ class Tradutor:
         return "\n".join(partes)
 
     def faltando(self, linhas):
-        return sorted({modelo(l)[0] for t in linhas for l in t.split("\n")} - set(self.mapa))
+        return sorted({m for t in linhas for l in t.split("\n") if l.strip() and (m := modelo(l)[0]).strip()}
+                      - set(self.mapa))
 
     def guardar(self, novos):
         cache = _ler(ARQ_CACHE)
