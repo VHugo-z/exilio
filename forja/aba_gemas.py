@@ -3,6 +3,8 @@ com a etapa atual marcada pelo nível do personagem e o que muda de uma etapa pa
 import html
 import re
 
+from urllib.parse import quote, unquote
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QTextBrowser, QVBoxLayout, QWidget
 
@@ -62,12 +64,24 @@ def etapas(build):
     return out
 
 
-def _bolinha(gm):
-    """Bolinha na cor da gema (vermelha força, verde destreza, azul inteligência), como no jogo."""
-    cor = gm.get("cor")
-    if cor is None:
-        return ""
-    return f"<span style='color:{GDB.COR.get(cor, tema.BEGE)}'>●</span> "
+VERDE_TEM = "#6fc46f"
+VERMELHO_FALTA = "#c4524a"
+CSS_LINKS = "a { text-decoration: none; }"
+
+
+def _status(nome, tem):
+    """Bolinha clicável: verde = você já tem a gema, vermelha = ainda falta."""
+    cor = VERDE_TEM if tem else VERMELHO_FALTA
+    return f"<a href='gema:{quote(nome)}'><span style='color:{cor}'>●</span></a> "
+
+
+def _nome_link(nome, cor, negrito=False, riscado=False):
+    t = html.escape(nome_gema(nome))
+    if negrito:
+        t = f"<b>{t}</b>"
+    if riscado:
+        t = f"<s>{t}</s>"
+    return f"<a href='gema:{quote(nome)}'><span style='color:{cor}'>{t}</span></a>"
 
 
 def _chave(grupo):
@@ -92,6 +106,9 @@ class AbaGemas(QWidget):
         self.lb_build.setTextFormat(Qt.RichText)
         v.addWidget(self.lb_build)
         self.ordem = QTextBrowser()
+        self.ordem.setOpenLinks(False)
+        self.ordem.document().setDefaultStyleSheet(CSS_LINKS)
+        self.ordem.anchorClicked.connect(self._clicou)
         v.addWidget(self.ordem, 1)
         raiz.addWidget(esq)
 
@@ -101,11 +118,15 @@ class AbaGemas(QWidget):
         v2.addWidget(tema.Secao("Montagem por etapa"))
         self.lb_dica = tema.Rotulo(
             "Cada linha é uma habilidade: a gema principal em dourado e, depois da seta, as gemas de suporte que vão "
-            "nela. Em verde o que entra de novo naquela etapa; riscado o que sai. Na ordem, a bolinha é a cor da gema "
-            "e o tier diz qual gema sem lapidação você precisa: tier mais alto só sai de gema sem lapidação de nível maior.", tema.APAGADO, 9.5, versalete=False)
+            "nela. Em verde o que entra de novo naquela etapa; riscado o que sai. Bolinha verde: você já tem a gema; "
+            "vermelha: ainda falta. Clique na gema para marcar ou desmarcar (o jogo não avisa o app quando você equipa "
+            "uma gema). O tier diz qual gema sem lapidação você precisa.", tema.APAGADO, 9.5, versalete=False)
         self.lb_dica.setWordWrap(True)
         v2.addWidget(self.lb_dica)
         self.etapas = QTextBrowser()
+        self.etapas.setOpenLinks(False)
+        self.etapas.document().setDefaultStyleSheet(CSS_LINKS)
+        self.etapas.anchorClicked.connect(self._clicou)
         v2.addWidget(self.etapas, 1)
         raiz.addWidget(dir_, 1)
 
@@ -113,7 +134,33 @@ class AbaGemas(QWidget):
         super().showEvent(e)
         self.atualizar()
 
-    def atualizar(self):
+    # ---------- gemas que o personagem já tem (marcadas à mão) ----------
+    def _tenho(self):
+        return set((self.ctx.perfil.get("gemas_tenho") or {}).get(self.ctx.personagem() or "", []))
+
+    def _clicou(self, url):
+        u = url.toString()
+        nome = self.ctx.personagem()
+        if not nome:
+            return
+        todas = self.ctx.perfil.setdefault("gemas_tenho", {})
+        tenho = set(todas.get(nome, []))
+        if u.startswith("gema:"):
+            g = unquote(u[5:])
+            tenho ^= {g}
+        elif u.startswith("etapa:"):
+            gs = set(unquote(u[6:]).split("\x1f"))
+            tenho = tenho - gs if gs <= tenho else tenho | gs
+        else:
+            return
+        todas[nome] = sorted(tenho)
+        self.ctx.salvar_perfil()
+        barras = (self.ordem.verticalScrollBar().value(), self.etapas.verticalScrollBar().value())
+        self.atualizar(rolar=False)
+        self.ordem.verticalScrollBar().setValue(barras[0])
+        self.etapas.verticalScrollBar().setValue(barras[1])
+
+    def atualizar(self, rolar=True):
         nome = self.ctx.personagem()
         ent, tipo = self.ctx.escolha_build(nome)
         if not ent:
@@ -137,11 +184,18 @@ class AbaGemas(QWidget):
                                "códigos do Path of Building com gemas trazem.</p>")
             self.etapas.setHtml("")
             return
-        self._ordem(lista, atual)
-        self._etapas(lista, atual)
+        tenho = self._tenho()
+        da_etapa = {gm["nome"] for g in lista[atual]["grupos"] for gm in g}
+        falta = len(da_etapa - tenho)
+        self.lb_build.setText(self.lb_build.text() + "<br>" + (
+            f"<span style='color:{VERDE_TEM}'>Você tem todas as gemas desta etapa.</span>" if not falta else
+            f"Gemas desta etapa: <span style='color:{VERDE_TEM}'>{len(da_etapa) - falta} tem</span>, "
+            f"<span style='color:{VERMELHO_FALTA}'>{falta} falta(m)</span>"))
+        self._ordem(lista, atual, tenho, rolar)
+        self._etapas(lista, atual, tenho, rolar)
 
     # ---------- coluna da esquerda: primeira vez que cada gema aparece ----------
-    def _ordem(self, lista, atual):
+    def _ordem(self, lista, atual, tenho, rolar=True):
         vistos, linhas, n = set(), [], 0
         for i, et in enumerate(lista):
             novas = []
@@ -161,24 +215,29 @@ class AbaGemas(QWidget):
             else:
                 estado, cor_et = f"a partir do nível {et['nivel']}", tema.BEGE
             ancora = "<a name='aqui'></a>" if i == atual else ""
+            nomes = [gm["nome"] for gm, _ in novas]
+            todas = all(x in tenho for x in nomes)
+            marcar = (f" <a href='etapa:{quote(chr(31).join(nomes))}'><span style='color:{tema.APAGADO}; font-size:8.5pt'>"
+                      f"({'desmarcar todas' if todas else 'tenho todas'})</span></a>")
             linhas.append(f"{ancora}<div style='margin:8px 0 3px 0; color:{cor_et}'><b>{html.escape(et['etapa'])}</b>"
-                          f" <span style='font-size:9pt'>· {estado}</span></div>")
+                          f" <span style='font-size:9pt'>· {estado}</span>{marcar}</div>")
             for gm, em in novas:
                 n += 1
                 sup = gm.get("tipo") == "suporte"
                 cor = COR_SUP if sup else COR_SKILL
-                apagar = i < atual
-                txt = (f"<span style='color:{tema.APAGADO}'>{n:>2}.</span> {_bolinha(gm)}"
-                       f"<span style='color:{tema.APAGADO if apagar else cor}'>{html.escape(nome_gema(gm['nome']))}</span>"
+                tem = gm["nome"] in tenho
+                txt = (f"<span style='color:{tema.APAGADO}'>{n:>2}.</span> {_status(gm['nome'], tem)}"
+                       + _nome_link(gm["nome"], tema.APAGADO if tem else cor)
                        + (f" <span style='color:{tema.APAGADO}; font-size:8.5pt'>tier {gm['tier']}</span>" if gm.get("tier") else ""))
                 if sup:
                     txt += f" <span style='color:{tema.APAGADO}; font-size:9pt'>suporte{(' em ' + html.escape(nome_gema(em))) if em else ''}</span>"
                 linhas.append(f"<div style='margin-left:6px'>{txt}</div>")
         self.ordem.setHtml("".join(linhas))
-        self.ordem.scrollToAnchor("aqui")
+        if rolar:
+            self.ordem.scrollToAnchor("aqui")
 
     # ---------- coluna da direita: montagem completa e o que muda ----------
-    def _etapas(self, lista, atual):
+    def _etapas(self, lista, atual, tenho, rolar=True):
         h, ant = [], {}
         for i, et in enumerate(lista):
             grupos = {_chave(g): [x["nome"] for x in g[1:]] for g in et["grupos"]}
@@ -199,10 +258,10 @@ class AbaGemas(QWidget):
                 partes = []
                 for s in sups:
                     novo_sup = i > 0 and (skill not in ant or s not in ant[skill])
-                    partes.append(f"<span style='color:{tema.VERDE if novo_sup else COR_SUP}'>{html.escape(nome_gema(s))}</span>")
+                    partes.append(_status(s, s in tenho) + _nome_link(s, tema.VERDE if novo_sup else COR_SUP))
                 saem = [s for s in ant.get(skill, []) if s not in sups]
                 partes += [f"<s style='color:#a0503c'>{html.escape(nome_gema(s))}</s>" for s in saem]
-                h.append(f"<div style='margin:3px 0'><b style='color:{cor}'>{html.escape(nome_gema(skill))}</b>"
+                h.append(f"<div style='margin:3px 0'>{_status(skill, skill in tenho)}{_nome_link(skill, cor, negrito=True)}"
                          + (f" <span style='color:{tema.APAGADO}'>→</span> " + ", ".join(partes) if partes else "")
                          + (f" <span style='color:{tema.VERDE}; font-size:9pt'>nova</span>" if nova else "") + "</div>")
             saiu = [s for s in ant if s not in grupos]
@@ -212,4 +271,5 @@ class AbaGemas(QWidget):
             h.append("</td></tr></table>")
             ant = grupos
         self.etapas.setHtml("".join(h))
-        self.etapas.scrollToAnchor("aqui")
+        if rolar:
+            self.etapas.scrollToAnchor("aqui")
