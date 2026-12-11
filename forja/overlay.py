@@ -587,11 +587,42 @@ class Overlay(QWidget):
             QTimer.singleShot(1500, lambda: self.bt_equip.setText("Salvar como equipado"))
 
     # ---------- IA ----------
+    def analise_sem_ia(self, aviso=""):
+        """Veredito feito pelo próprio app (para quem não tem o Claude instalado)."""
+        from . import veredito as V
+        from .arvore import NOME_CLASSE_PT
+        nome = self.ctx.personagem_em_jogo()
+        slot = self.cb_slot.currentText() if self.item.eh_equipamento() else ""
+        try:
+            foco = self.ctx.foco_equip(nome) or {}
+        except Exception:
+            foco = {}
+        classe = self.ctx.asc_e_classe(nome)[1] if self.ctx.arvore else None
+        pt = NOME_CLASSE_PT.get(classe, classe) if classe else ""
+        if self._comparando():
+            md = V.comparar(self.cmp_a, self.item, foco.get(slot), classe, pt)
+        else:
+            nivel = int((self.ctx.info_personagem(nome) or {}).get("nivel") or 0) if nome else 0
+            md = V.analisar(self.item, slot, foco.get(slot), foco, self.ctx.equipamento(nome).get(slot), classe, pt,
+                            nivel, self.res)
+        if not foco:
+            md = "_Siga uma build (aba Builds) para eu saber o que ela pede._\n\n" + md
+        if aviso:
+            md = f"_{aviso}_\n\n" + md
+        self.txt_ia.show()
+        tema.markdown_destacado(self.txt_ia, md + ("\n\n" + tema.LEGENDA_DESTAQUE if "⟦" in md else ""))
+        self.adjustSize()
+        self._posicionar()
+
     def analisar(self):
         if not self.item:
             return
         self.parar_ia()
         self.bt_fixar.setChecked(True)
+        from .advisor import achar_claude
+        if not achar_claude(self.ctx.cfg.get("claude_exe", "")):
+            self.analise_sem_ia()
+            return
         preco = ""
         if self.res and self.res.tipico_ex is not None:
             preco = f"\nPreço de mercado estimado: {fmt_ex(self.res.tipico_ex, self.res.taxas)}."
@@ -629,7 +660,7 @@ class Overlay(QWidget):
     def _ia_fim(self, texto, erro):
         self.bt_ia.setEnabled(True)
         if erro and not texto:
-            self.txt_ia.setMarkdown(f"**Erro:** {erro}")
+            self.analise_sem_ia(f"O conselheiro (Claude) não respondeu ({erro[:80]}). Esta é a análise sem IA.")
         elif texto:
             tema.markdown_destacado(self.txt_ia, texto + ("\n\n" + tema.LEGENDA_DESTAQUE if "⟦" in texto else ""))
 
