@@ -4,7 +4,8 @@ Uso:  .venv\\Scripts\\python publicar.py 1.2.0 "O que mudou nesta versão"
 
 1. grava a versão em forja/base.py;
 2. gera o Exilio.exe e o "Instalar Exilio.exe" (build_instalador.py);
-3. cria a release v<versão> no GitHub com os dois arquivos e o SHA-256 do Exilio.exe.
+3. cria a release v<versão> no GitHub com o Exilio.exe (o instalador) e o SHA-256 dele;
+4. envia o código-fonte desta versão para o mesmo repositório (git commit + push).
 Quem já tem o Exílio instalado recebe o aviso de versão nova e atualiza com um clique.
 Precisa do GitHub CLI logado (gh auth login) uma vez.
 """
@@ -78,6 +79,21 @@ def main():
         os.remove(f.name)
         shutil.rmtree(os.path.dirname(pub), ignore_errors=True)
     print(f"\nPublicado: https://github.com/{R}/releases/tag/v{versao}")
+    enviar_codigo(versao, notas)
+
+
+def enviar_codigo(versao, notas):
+    """Mantém o código aberto no GitHub igual ao da versão publicada (o .gitignore deixa de fora dados e builds)."""
+    if not os.path.isdir(".git"):
+        print("Pasta sem git: código não enviado.")
+        return
+    subprocess.run(["git", "add", "-A"], check=True)
+    if subprocess.run(["git", "diff", "--cached", "--quiet"]).returncode == 0:
+        print("Código já estava igual no GitHub.")
+        return
+    subprocess.run(["git", "commit", "-q", "-m", f"Versão {versao}\n\n{notas}"], check=True)
+    r = subprocess.run(["git", "push", "-q", "origin", "main"])
+    print("Código enviado para o GitHub." if r.returncode == 0 else "Não consegui enviar o código (git push).")
 
 
 if __name__ == "__main__":
