@@ -1,5 +1,7 @@
 """Janelinha por cima do jogo, no estilo do tooltip de item, com preço e análise."""
 import ctypes
+import html
+import re
 import webbrowser
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QThread, QTimer, Signal
@@ -173,6 +175,7 @@ class Overlay(QWidget):
         self.fixado = False
         self._arrasto = None
         self.geracao = 0
+        self.cmp_a = None         # item guardado para comparar com o próximo Ctrl+D
 
         self.caixa = CaixaItem(self)
         fora = QVBoxLayout(self)
@@ -193,6 +196,13 @@ class Overlay(QWidget):
         v.addWidget(self.lb_props)
         self.sep1 = tema.Separador()
         v.addWidget(self.sep1)
+        self.lb_cmp = QLabel()
+        self.lb_cmp.setTextFormat(Qt.RichText)
+        self.lb_cmp.setWordWrap(True)
+        self.lb_cmp.setFont(tema.fonte(9.5, versalete=False))
+        self.lb_cmp.setContentsMargins(8, 0, 8, 0)
+        self.lb_cmp.hide()
+        v.addWidget(self.lb_cmp)
 
         corpo = QVBoxLayout()
         corpo.setContentsMargins(8, 0, 8, 0)
@@ -252,7 +262,13 @@ class Overlay(QWidget):
         corpo.addLayout(bts)
         self.bt_ia = QPushButton("É bom para a minha build?")
         self.bt_ia.clicked.connect(self.analisar)
-        corpo.addWidget(self.bt_ia)
+        bts_ia = QHBoxLayout()
+        bts_ia.addWidget(self.bt_ia, 1)
+        self.bt_cmp = QPushButton("Comparar com outro")
+        self.bt_cmp.setToolTip("Guarda este item; depois passe o mouse no outro item e aperte Ctrl+D")
+        self.bt_cmp.clicked.connect(self._comparar_clicado)
+        bts_ia.addWidget(self.bt_cmp)
+        corpo.addLayout(bts_ia)
         bts3 = QHBoxLayout()
         self.cb_slot = QComboBox()
         self.cb_slot.addItems(SLOTS)
@@ -324,6 +340,7 @@ class Overlay(QWidget):
         self.cb_slot.setVisible(eq)
         self.bt_equip.setVisible(eq)
         self._atualizar_foco()
+        self._atualizar_comparacao()
         self._limpar_mods()
         self.lb_preco.setText("…")
         self.lb_veredito.setText("")
@@ -455,6 +472,113 @@ class Overlay(QWidget):
         self.lb_foco.setText(t)
         self.lb_foco.show()
 
+    # ---------- comparar dois itens ----------
+    def _comparando(self):
+        return bool(self.cmp_a and self.item and self.cmp_a.texto != self.item.texto)
+
+    def _comparar_clicado(self):
+        if self._comparando():          # já comparando: parar
+            self.cmp_a = None
+        else:
+            self.cmp_a = self.item
+        self._atualizar_comparacao()
+        self.adjustSize()
+        self._posicionar()
+
+    def _atualizar_comparacao(self):
+        it, a = self.item, self.cmp_a
+        if not it:
+            return
+        if a and a.texto == it.texto:
+            self.bt_cmp.setText("Guardado")
+            self.lb_cmp.setText(f"<p style='color:{tema.OURO_CLARO}'>Item guardado para comparar. Agora passe o mouse "
+                                "no outro item, no jogo, e aperte Ctrl+D.</p>")
+            self.lb_cmp.show()
+            self.bt_ia.setText("É bom para a minha build?")
+            return
+        if not a:
+            self.bt_cmp.setText("Comparar com outro")
+            self.lb_cmp.hide()
+            self.bt_ia.setText("É bom para a minha build?")
+            return
+        self.bt_cmp.setText("Parar de comparar")
+        self.bt_ia.setText("Qual é melhor para a minha build?")
+        self.lb_cmp.setText(self._html_comparacao(a, it))
+        self.lb_cmp.show()
+
+    @staticmethod
+    def _props(item):
+        """Defesas e dano base do item ('Armadura: 66', 'Evasão: 16', 'Dano Físico: 5-9'...)."""
+        secoes = item.texto.replace("\r\n", "\n").split("--------")
+        out = []
+        for sec in secoes[1:3]:
+            if re.match(r"(?i)\s*(requisitos|requirements|requer)", sec):
+                continue
+            for l in sec.strip().split("\n"):
+                l = l.strip()
+                m = re.match(r"^([^:{}]{3,40}):\s*(.+)$", l)
+                if m and not re.match(r"(?i)(requisitos|requirements|n[ií]vel do item|item level|classe|raridade|rarity)", m.group(1)):
+                    out.append((m.group(1).strip(), m.group(2).strip()))
+        return out[:6]
+
+    def _html_comparacao(self, a, b):
+        from .foco import NOME, RX_ITEM
+        try:
+            f = self.ctx.foco_equip(self.ctx.personagem_em_jogo()).get(self.cb_slot.currentText()) or {}
+        except Exception:
+            f = {}
+        grupos = f.get("grupos") or []
+        VERDE, NAO = tema.VERDE, "#a0503c"
+
+        def tem(item, g):
+            return any(RX_ITEM[g].search(f"{m.texto} {m.texto_en or ''}") for m in item.mods)
+
+        def mods(item):
+            linhas = []
+            for m in item.mods:
+                bom = any(RX_ITEM[g].search(f"{m.texto} {m.texto_en or ''}") for g in grupos)
+                cor = VERDE if bom else (tema.APAGADO if m.tipo in ("implicit", "rune", "enchant") else tema.AZUL_MOD)
+                linhas.append(f"<span style='color:{cor}'>{'★ ' if bom else ''}{html.escape(m.texto)}</span>")
+            return "<br>".join(linhas) or f"<span style='color:{tema.APAGADO}'>sem modificadores</span>"
+
+        def props(item):
+            return "<br>".join(f"<span style='color:{tema.APAGADO}'>{html.escape(k)}:</span> {html.escape(v)}"
+                               for k, v in self._props(item))
+
+        pa = sum(tem(a, g) for g in grupos)
+        pb = sum(tem(b, g) for g in grupos)
+        nome_a = html.escape(a.nome or a.base)
+        nome_b = html.escape(b.nome or b.base)
+        t = [f"<table width='100%' cellspacing='0' cellpadding='3'>"
+             f"<tr><td width='50%' style='color:{tema.OURO_CLARO}'><b>A · {nome_a}</b></td>"
+             f"<td width='50%' style='color:{tema.OURO_CLARO}'><b>B · {nome_b}</b> (este)</td></tr>"]
+        if self._props(a) or self._props(b):
+            t.append(f"<tr><td valign='top'>{props(a)}</td><td valign='top'>{props(b)}</td></tr>")
+        t.append(f"<tr><td valign='top'>{mods(a)}</td><td valign='top'>{mods(b)}</td></tr>")
+        t.append("</table>")
+        if grupos:
+            t.append(f"<table width='100%' cellspacing='0' cellpadding='2' style='margin-top:6px'>"
+                     f"<tr><td style='color:{tema.APAGADO}'>O que a build pede</td>"
+                     f"<td align='center' style='color:{tema.OURO_CLARO}'><b>A</b></td>"
+                     f"<td align='center' style='color:{tema.OURO_CLARO}'><b>B</b></td></tr>")
+            for g in grupos:
+                ta, tb = tem(a, g), tem(b, g)
+                t.append(f"<tr><td>{html.escape(NOME[g])}</td>"
+                         f"<td align='center' style='color:{VERDE if ta else NAO}'>{'✔' if ta else '✘'}</td>"
+                         f"<td align='center' style='color:{VERDE if tb else NAO}'>{'✔' if tb else '✘'}</td></tr>")
+            t.append("</table>")
+        if grupos:
+            if pa == pb:
+                fim = f"Empate no que a build pede ({pa} de {len(grupos)}). Compare os valores e as defesas, ou pergunte ao conselheiro."
+            else:
+                melhor = "A" if pa > pb else "B"
+                fim = (f"<b style='color:{VERDE}'>{melhor} tem mais do que a build pede</b> "
+                       f"(A: {pa}, B: {pb} de {len(grupos)}). Os valores contam: pergunte ao conselheiro para decidir.")
+        else:
+            fim = "Siga uma build para eu marcar o que ela pede neste espaço."
+        return (f"<p style='color:{tema.OURO_CLARO}; margin:0'>Comparando dois itens · "
+                f"<span style='color:{VERDE}'>★ = a build pede</span></p>" + "".join(t) + f"<p>{fim}</p>")
+
     def _salvar(self):
         if self.item:
             self.salvar_equip.emit(self.cb_slot.currentText(), self.item.texto)
@@ -472,7 +596,15 @@ class Overlay(QWidget):
         if self.res and self.res.tipico_ex is not None:
             preco = f"\nPreço de mercado estimado: {fmt_ex(self.res.tipico_ex, self.res.taxas)}."
         slot = self.cb_slot.currentText() if self.item.eh_equipamento() else ""
-        pergunta = (f"Analise este item que eu achei{f' (para o slot {slot})' if slot else ''}. "
+        if self._comparando():
+            pergunta = (f"Compare estes dois itens{f' para o slot {slot}' if slot else ''}. Qual é MELHOR para a minha "
+                        "build agora (A ou B), e por quê? Compare mod a mod com o que a build pede, as defesas e os "
+                        "requisitos. Diga também se algum deles é melhor que o que eu tenho equipado nesse slot. "
+                        "Comece com o veredito em uma linha: 'Melhor: A' ou 'Melhor: B'."
+                        f"\n\nItem A:\n```\n{self.cmp_a.texto}\n```\n\nItem B:\n```\n{self.item.texto}\n```")
+        else:
+            pergunta = None
+        pergunta = pergunta or (f"Analise este item que eu achei{f' (para o slot {slot})' if slot else ''}. "
                     f"É upgrade pra minha build? Quais mods importam e quais são inúteis pra mim? "
                     f"Vale mais usar ou vender?{preco}\n\n```\n{self.item.texto}\n```")
         ctx = montar_contexto(self.ctx.perfil, self.ctx.estado_log(), self.ctx.resumo_build(), self.ctx.equipamento())
