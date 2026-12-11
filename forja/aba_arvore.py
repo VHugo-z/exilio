@@ -543,11 +543,11 @@ class AbaArvore(QWidget):
             return
         nome = self.ctx.personagem()
         pegos = self._pegos(nome)
-        asc_id, _ = self.ctx.asc_e_classe(nome)
+        asc_id, classe = self.ctx.asc_e_classe(nome)
         no = self.sel if (self.sel and a.nos[self.sel].tipo in ("notavel", "keystone")) else None
-        res = CAT.parecidas(cat, a, pegos, no=no, asc_id=asc_id, limite=10)
+        res = CAT.parecidas(cat, a, pegos, no=no, asc_id=asc_id, limite=10, classe=classe)
         if no and not res:
-            res = CAT.parecidas(cat, a, pegos, asc_id=asc_id, limite=10)
+            res = CAT.parecidas(cat, a, pegos, asc_id=asc_id, limite=10, classe=classe)
             self.lb_par.setText(f"Nenhum guia usa {a.nos[no].nome}. Estas são as que mais seguem o seu caminho:")
         elif no:
             self.lb_par.setText(f"Builds com {a.nos[no].nome}, da que mais segue o seu caminho para a que menos segue:")

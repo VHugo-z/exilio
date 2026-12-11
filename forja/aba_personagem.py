@@ -359,7 +359,7 @@ class AbaPersonagem(QWidget):
     def atualizar_lista(self, forcar=False):
         nomes = self.ctx.nomes()
         sel = self.ctx.personagem()
-        infos = [self.ctx.info_personagem(n) for n in nomes]
+        infos = [i for i in (self.ctx.info_personagem(n) for n in nomes) if i.get("nome")]
         self._atualizar_jogo(nomes)
         assin = (sel, tuple(tuple(sorted(i.items())) for i in infos))
         if assin == self._assinatura and not forcar:

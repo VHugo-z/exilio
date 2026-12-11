@@ -49,7 +49,40 @@ def carregar():
 
 def precisa_atualizar():
     c = carregar()
-    return not c["guias"] or time.time() - c.get("atualizado", 0) > VALIDADE
+    if not c["guias"] or time.time() - c.get("atualizado", 0) > VALIDADE:
+        return True
+    # árvore nova (patch, 1.0): os guias também mudam, então atualiza na hora
+    try:
+        from .arvore import PASTA as PASTA_ARVORE
+        return os.path.getmtime(os.path.join(PASTA_ARVORE, "data.json")) > c.get("atualizado", 0)
+    except OSError:
+        return False
+
+
+def classe_do_guia(g, arvore=None):
+    """Classe base do guia: pela ascensão do planner ou, se não tiver, pelo título (ex.: "Dagger Shadow")."""
+    if arvore and g.get("asc_id"):
+        c = arvore.classe_da_asc(g["asc_id"])
+        if c:
+            return c
+    if g.get("classe"):
+        return g["classe"]
+    nomes = [c["name"] for c in arvore.classes] if arvore else []
+    asc = {an.lower(): cls for cls, an in (arvore.ascensoes.values() if arvore else []) if an}
+    t = (g.get("titulo") or "").lower()
+    for an, cls in asc.items():
+        if an in t:
+            return cls
+    for n in nomes:
+        if re.search(rf"\b{n.lower()}\b", t):
+            return n
+    return ""
+
+
+def da_classe(catalogo, arvore, classe):
+    """Guias da classe (os de nivelamento primeiro)."""
+    gs = [g for g in catalogo.get("guias", []) if classe and classe_do_guia(g, arvore) == classe]
+    return sorted(gs, key=lambda g: ("leveling" not in g.get("slug", ""), g.get("titulo", "")))
 
 
 def atualizar(aviso=None, forcar=False):
@@ -107,7 +140,7 @@ def atualizar(aviso=None, forcar=False):
     return dados
 
 
-def parecidas(catalogo, arvore, pegos, no=None, asc_id=None, limite=8):
+def parecidas(catalogo, arvore, pegos, no=None, asc_id=None, limite=8, classe=None):
     """Builds do catálogo ordenadas pelo quanto seguem o caminho do jogador.
 
     Retorna [(guia, cobertura 0-1, tem_o_no, mesma_ascensao)].
@@ -121,8 +154,11 @@ def parecidas(catalogo, arvore, pegos, no=None, asc_id=None, limite=8):
             continue
         cob = len(pegos & nos) / len(pegos) if pegos else 0.0
         mesma = bool(asc_id and g.get("asc_id") == asc_id)
-        saida.append((g, cob, tem, mesma))
-    saida.sort(key=lambda t: (t[2], t[1] + (0.15 if t[3] else 0)), reverse=True)
+        sua = bool(classe and classe_do_guia(g, arvore) == classe)
+        saida.append((g, cob, tem, mesma, sua))
+    # a sua classe vem primeiro: guias de outra classe começam em outro canto da árvore
+    saida.sort(key=lambda t: (t[2], t[4], t[1] + (0.15 if t[3] else 0)), reverse=True)
+    saida = [t[:4] for t in saida]
     return saida[:limite]
 
 

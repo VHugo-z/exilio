@@ -771,6 +771,7 @@ class App:
     def _catalogo_pronto(self, c):
         self.ctx.catalogo = c
         self.janela.a_arv.catalogo_mudou()
+        self.janela.a_builds.catalogo_mudou()
 
     def _build_mudou(self):
         self.janela.a_arv.atualizar(forcar=True)

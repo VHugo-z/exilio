@@ -73,6 +73,8 @@ R_QUAL = re.compile(r"^(?:Quality|Qualidade)[^:]*:\s*\+?(\d+)%", re.I)
 R_PILHA = re.compile(r"^(?:Stack Size|Tamanho da Pilha|Tamanho do Monte)\s*:\s*([\d.,]+)\s*/", re.I)
 R_TIER_MAPA = re.compile(r"^(?:Waystone Tier|Tier da Pedra|Grau da Pedra)[^:]*:\s*(\d+)", re.I)
 R_CORROMPIDO = re.compile(r"^(?:Corrupted|Corrompido|Corrompida)$", re.I)
+# aviso que o jogo põe no topo quando o personagem não pode usar o item (1.0)
+R_NAO_USA = re.compile(r"^(?:You cannot use this item|Você não pode usar este item)", re.I)
 R_NAO_ID = re.compile(r"^(?:Unidentified|Não Identificado|Não identificado|Não Identificada)$", re.I)
 R_CABECALHO = re.compile(r"^\{\s*(.+?)\s*\}$")
 R_TIER = re.compile(r"\((?:Tier|Grau|Nível)\s*:\s*(\d+)\)", re.I)
@@ -165,7 +167,9 @@ def ler(txt):
     linhas0 = txt.split("\n")
     if not linhas0 or not (R_CLASSE.match(linhas0[0]) or R_RARIDADE.match(linhas0[0])):
         return None
-    secoes = [[l.strip() for l in s.strip().split("\n") if l.strip()] for s in txt.split(SEP)]
+    secoes = [[l.strip() for l in s.strip().split("\n") if l.strip() and not R_NAO_USA.match(l.strip())]
+              for s in txt.split(SEP)]
+    secoes = [s for s in secoes if s]
     it = Item(texto=txt)
     it.idioma = "pt" if re.match(r"^(Classe|Raridade)", linhas0[0]) else "en"
     it.avancado = "{" in txt and "}" in txt

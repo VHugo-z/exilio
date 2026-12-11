@@ -9,6 +9,8 @@ from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLineEdit, QListWidget, Q
                                QProgressBar, QPushButton, QTextBrowser, QVBoxLayout, QWidget)
 
 from . import builds as B
+from . import catalogo as CAT
+from .arvore import NOME_CLASSE_PT
 from . import tema
 from .overlay import Tarefa
 
@@ -62,10 +64,14 @@ class AbaBuilds(QWidget):
         self.bt_imp.setObjectName("principal")
         self.bt_imp.clicked.connect(self.importar)
         v.addWidget(self.bt_imp)
-        dica = tema.Rotulo("O planner do Maxroll traz a ordem dos pontos e as gemas por ato. "
-                           "O Path of Building traz a árvore final, gemas e itens completos.", tema.APAGADO, 9.5, versalete=False)
+        dica = tema.Rotulo("Maxroll: pontos e gemas por ato. Path of Building: árvore final, gemas e itens.",
+                           tema.APAGADO, 9.5, versalete=False)
         dica.setWordWrap(True)
         v.addWidget(dica)
+        self.bt_guias = QPushButton("Guias para a sua classe")
+        self.bt_guias.setToolTip("Guias do Maxroll para a classe do personagem atual, com importação num clique")
+        self.bt_guias.clicked.connect(self.mostrar_guias)
+        v.addWidget(self.bt_guias)
         v.addWidget(tema.Secao("Suas builds"))
         self.lista = QListWidget()
         self.lista.setWordWrap(True)
@@ -113,7 +119,8 @@ class AbaBuilds(QWidget):
         self.barra.setFormat("Árvore: %v de %m pontos")
         d.addWidget(self.barra)
         self.txt = QTextBrowser()
-        self.txt.setOpenExternalLinks(True)
+        self.txt.setOpenLinks(False)          # links do Maxroll abrem no navegador; "importar:" importa o guia
+        self.txt.anchorClicked.connect(self._link)
         self.txt.document().setDefaultStyleSheet(tema.CSS_DOC)
         d.addWidget(self.txt, 1)
         h3 = QHBoxLayout()
@@ -157,13 +164,106 @@ class AbaBuilds(QWidget):
         self.lista.blockSignals(False)
         nm = self.ctx.personagem()
         self.bt_seguir.setEnabled(bool(nm))
+        self._rotulo_guias()
         if self.lista_b:
             self.lista.setCurrentRow(alvo)
             self._mostrar(alvo)
         else:
-            self.titulo.setText("Nenhuma build importada")
-            self.txt.setHtml(f"<p style='color:{tema.APAGADO}'>Cole à esquerda o link de um planner do Maxroll "
-                             "(ex.: maxroll.gg/poe2/planner/…) ou um código/link do Path of Building.</p>")
+            self.mostrar_guias()
+
+    # ---------- guias do Maxroll para a classe ----------
+    def _classe(self):
+        a = self.ctx.arvore
+        if not a:
+            return None
+        return self.ctx.asc_e_classe(self.ctx.personagem())[1]
+
+    def _rotulo_guias(self):
+        c = self._classe()
+        pt = NOME_CLASSE_PT.get(c, c) if c else ""
+        self.bt_guias.setText(f"Guias para {pt}" if pt else "Guias para a sua classe")
+
+    def catalogo_mudou(self):
+        if not self.lista_b or self.lista.currentRow() < 0:
+            self.mostrar_guias()
+
+    def mostrar_guias(self):
+        """Mostra à direita os guias do Maxroll da classe do personagem, com "Importar e seguir"."""
+        self.lista.blockSignals(True)
+        self.lista.setCurrentRow(-1)
+        self.lista.clearSelection()
+        self.lista.blockSignals(False)
+        self._limpar_detalhes()
+        a, cat = self.ctx.arvore, self.ctx.catalogo or {}
+        classe = self._classe()
+        nome = self.ctx.personagem()
+        pt = NOME_CLASSE_PT.get(classe, classe) if classe else ""
+        self.titulo.setText(f"Guias para {pt}" if pt else "Guias do Maxroll")
+        partes = []
+        if not self.lista_b:
+            partes.append(f"<p style='color:{tema.APAGADO}'>Você ainda não tem builds. Importe um guia abaixo ou cole "
+                          "à esquerda o link de um planner do Maxroll ou um código do Path of Building.</p>")
+        if not cat.get("guias"):
+            partes.append(f"<p style='color:{tema.APAGADO}'>Montando o catálogo de guias do Maxroll… "
+                          "(leva cerca de 1 minuto)</p>")
+        elif not classe:
+            partes.append(f"<p style='color:{tema.APAGADO}'>Ainda não sei a classe de {html.escape(nome or 'seu personagem')}: "
+                          "o jogo só escreve a classe no log quando o personagem sobe de nível.</p>")
+        else:
+            gs = CAT.da_classe(cat, a, classe)
+            if not gs:
+                partes.append(f"<p style='color:{tema.APAGADO}'>O Maxroll ainda não tem guia para {pt}. "
+                              "Assim que publicar, ele aparece aqui (o catálogo é atualizado todo dia e a cada árvore nova).</p>")
+            else:
+                partes.append(f"<p>{len(gs)} guia(s) do Maxroll para {pt}. <b>Importar e seguir</b> traz a ordem dos "
+                              f"pontos e as gemas por ato e passa a seguir a build com {html.escape(nome or 'o personagem')}.</p><ul>")
+                for g in gs:
+                    asc = a.ascensoes.get(g.get("asc_id"), ("", ""))[1] if a else ""
+                    nivel = " · nivelamento" if "leveling" in g.get("slug", "") else ""
+                    partes.append(f"<li><span style='color:{tema.OURO_CLARO}'>{html.escape(g['titulo'])}</span>"
+                                  f"<span style='color:{tema.APAGADO}'>{(' · ' + html.escape(asc)) if asc else ''}{nivel}</span><br>"
+                                  f"<a href='importar:{html.escape(g['slug'])}'>Importar e seguir</a> &nbsp;·&nbsp; "
+                                  f"<a href='{html.escape(g['url'])}'>abrir o guia</a></li>")
+                partes.append("</ul>")
+        self.txt.setHtml("".join(partes))
+
+    def _limpar_detalhes(self):
+        self.lb_info.setText("")
+        for cb in (self.cb_perfil, self.cb_arv):
+            cb.blockSignals(True)
+            cb.clear()
+            cb.blockSignals(False)
+        self.barra.hide()
+        self.bt_fav.setText("Favoritar")
+        self.bt_fav.setIcon(icone_estrela(False))
+        nome = self.ctx.personagem()
+        self.bt_seguir.setText(f"Seguir com {nome}" if nome else "Seguir")
+
+    def _link(self, url):
+        u = url.toString()
+        if u.startswith("importar:"):
+            g = next((g for g in (self.ctx.catalogo or {}).get("guias", []) if g["slug"] == u[len("importar:"):]), None)
+            if g:
+                self._importar_guia(g)
+        else:
+            webbrowser.open(u)
+
+    def _importar_guia(self, g):
+        self.titulo.setText(f"Importando {g['titulo']}…")
+        self._t = Tarefa(lambda: B.salvar(B.importar(g["planner_url"])), self)
+
+        def pronto(b):
+            nome = self.ctx.personagem()
+            self.ctx.esquecer_build_cache()
+            if nome:
+                self.ctx.seguir(b["id"], 0, 0, nome=nome)
+            if not self.ctx.perfil.get("favorita"):
+                self.ctx.favoritar(b["id"])
+            self.recarregar(b["id"])
+            self.mudou.emit()
+        self._t.ok.connect(pronto)
+        self._t.falha.connect(self._falhou)
+        self._t.start()
 
     def importar(self):
         txt = self.ed.text().strip()
@@ -234,7 +334,8 @@ class AbaBuilds(QWidget):
         self.bt_fav.setIcon(icone_estrela(fav))
         nome = self.ctx.personagem()
         seg = (self.ctx.perfil["seguindo"].get(nome) or {}).get("id") == b["id"]
-        self.bt_seguir.setText(f"Parar de seguir com {nome}" if seg else (f"Seguir com {nome}" if nome else "Seguir"))
+        self.bt_seguir.setText("Parar de seguir" if seg else (f"Seguir com {nome}" if nome else "Seguir"))
+        self.bt_seguir.setToolTip(f"Parar de seguir esta build com {nome}" if seg else "")
 
     # ---------- detalhes ----------
     def _mostrar(self, i):
