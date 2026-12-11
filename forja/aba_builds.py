@@ -11,6 +11,8 @@ from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLineEdit, QListWidget, Q
 from . import builds as B
 from . import catalogo as CAT
 from .arvore import NOME_CLASSE_PT
+from . import traducao as TR
+from .advisor import achar_claude
 from . import tema
 from .overlay import Tarefa
 
@@ -46,6 +48,10 @@ class AbaBuilds(QWidget):
         super().__init__()
         self.ctx = ctx
         self.lista_b = []
+        self._ver_original = False
+        self._traduzindo = None
+        self._erro_trad = {}
+        self._renovadas = set()
         raiz = QHBoxLayout(self)
         raiz.setContentsMargins(10, 10, 10, 10)
         raiz.setSpacing(10)
@@ -241,6 +247,14 @@ class AbaBuilds(QWidget):
 
     def _link(self, url):
         u = url.toString()
+        if u in ("notas:original", "notas:pt"):
+            self._ver_original = u == "notas:original"
+            if u == "notas:pt":
+                self._erro_trad.clear()
+            barra = self.txt.verticalScrollBar().value()
+            self._render()
+            self.txt.verticalScrollBar().setValue(barra)
+            return
         if u.startswith("importar:"):
             g = next((g for g in (self.ctx.catalogo or {}).get("guias", []) if g["slug"] == u[len("importar:"):]), None)
             if g:
@@ -436,10 +450,54 @@ class AbaBuilds(QWidget):
                   for k in chaves if k in p["stats"]]
             if ls:
                 partes.append("<h3>Metas da build (Path of Building)</h3><table>" + "".join(ls) + "</table>")
-        notas = p.get("notas") or b.get("notas")
+        notas = (p.get("notas") or b.get("notas") or "")[:4000]
+        if b.get("fonte") == "Maxroll" and b.get("notas_v", 1) < 2 and b["id"] not in self._renovadas:
+            self._renovadas.add(b["id"])
+            t = Tarefa(lambda: B.renovar_notas(b), self)
+            t.ok.connect(lambda _b: (self.ctx.esquecer_build_cache(), self.recarregar(b["id"])))
+            self._t_renovar = t
+            t.start()
+            partes.append("<h3>Notas do autor</h3><p style='color:#7f735f'>Atualizando as notas do guia…</p>")
+            notas = ""
         if notas:
-            partes.append("<h3>Notas do autor</h3><p style='white-space:pre-wrap'>" + html.escape(notas[:4000]) + "</p>")
+            partes.append(self._html_notas(notas))
         self.txt.setHtml("".join(partes))
+
+    # ---------- notas do autor, traduzidas ----------
+    def _html_notas(self, notas):
+        pt = TR.notas_traduzidas(notas)
+        cab = "<h3>Notas do autor</h3>"
+        if pt and not self._ver_original:
+            return (cab + f"<p style='color:{tema.APAGADO}; font-size:9pt'>Traduzidas pelo Claude · "
+                    "<a href='notas:original'>ver o original em inglês</a></p>"
+                    f"<p style='white-space:pre-wrap'>{html.escape(pt)}</p>")
+        if pt:
+            aviso = "<a href='notas:pt'>ver em português</a>"
+        elif self._traduzindo == notas:
+            aviso = "Traduzindo para o português…"
+        elif self._erro_trad.get(notas):
+            aviso = f"Não deu para traduzir ({html.escape(self._erro_trad[notas])}). <a href='notas:pt'>Tentar de novo</a>"
+        else:
+            aviso = self._traduzir(notas)
+        return (cab + f"<p style='color:{tema.APAGADO}; font-size:9pt'>{aviso}</p>"
+                f"<p style='white-space:pre-wrap'>{html.escape(notas)}</p>")
+
+    def _traduzir(self, notas):
+        if self._traduzindo:
+            return "Traduzindo outras notas; estas vêm em seguida."
+        exe = achar_claude(self.ctx.cfg.get("claude_exe", ""))
+        if not exe:
+            return "Para traduzir, instale o Claude Code (o mesmo do Conselheiro)."
+        self._traduzindo = notas
+        self._t_notas = Tarefa(lambda: TR.traduzir_notas(exe, notas), self)
+
+        def fim(*_):
+            self._traduzindo = None
+            self._render()
+        self._t_notas.ok.connect(fim)
+        self._t_notas.falha.connect(lambda m: (self._erro_trad.__setitem__(notas, str(m)[:120]), fim()))
+        self._t_notas.start()
+        return "Traduzindo para o português…"
 
     def _ver_arvore(self):
         b = self._atual()

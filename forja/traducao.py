@@ -134,3 +134,47 @@ def traduzir_com_claude(exe, frases, glossario, modelo_ia="sonnet", lote=120, av
         except Exception as e:
             log("tradução lote", i, repr(e))
     return out
+
+
+# ---------------------------------------------------------------- notas dos guias de build
+ARQ_NOTAS = os.path.join(PASTA_CACHE, "notas_pt.json")
+PROMPT_NOTAS = """Traduza para o português do Brasil as notas abaixo, escritas pelo autor de um guia de build do Path of Exile 2.
+Regras:
+- Mantenha EM INGLÊS os nomes próprios do jogo: habilidades, gemas, suportes, passivas, notáveis, ascensões, itens únicos,
+  bases de item e moedas (ex.: Viper Strike, Brutality, Deadeye, Chaos Orb). O jogador usa esses nomes para buscar.
+- Mantenha números, listas, quebras de linha e a ordem do texto. Não resuma, não acrescente nada, não comente.
+- Responda SÓ com o texto traduzido.
+
+Notas:
+"""
+
+
+def _chave_notas(texto):
+    import hashlib
+    return hashlib.sha1(texto.encode("utf-8")).hexdigest()
+
+
+def notas_traduzidas(texto):
+    """Tradução já guardada das notas, ou None."""
+    return _ler(ARQ_NOTAS).get(_chave_notas(texto))
+
+
+def traduzir_notas(exe, texto, modelo_ia="sonnet"):
+    """Traduz as notas do autor com o Claude Code (login do usuário) e guarda. Devolve o texto em português."""
+    pronta = notas_traduzidas(texto)
+    if pronta:
+        return pronta
+    cmd = [exe, "-p", "--output-format", "text", "--model", modelo_ia, "--no-session-persistence",
+           "--setting-sources", "", "--strict-mcp-config", "--tools", ""]
+    r = subprocess.run(cmd, input=(PROMPT_NOTAS + texto).encode("utf-8"), capture_output=True, timeout=600,
+                       cwd=PASTA_DADOS, creationflags=SEM_JANELA)
+    pt = r.stdout.decode("utf-8", "replace").strip()
+    if r.returncode != 0 or not pt:
+        raise RuntimeError(r.stderr.decode("utf-8", "replace").strip()[:200] or "o Claude não respondeu")
+    cache = _ler(ARQ_NOTAS)
+    cache[_chave_notas(texto)] = pt
+    os.makedirs(os.path.dirname(ARQ_NOTAS), exist_ok=True)
+    with open(ARQ_NOTAS + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(cache, f, ensure_ascii=False)
+    os.replace(ARQ_NOTAS + ".tmp", ARQ_NOTAS)
+    return pt

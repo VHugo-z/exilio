@@ -50,11 +50,26 @@ def _nome_gema(meta):
 def _texto_lexical(no):
     """Extrai o texto das notas do Maxroll (formato de editor rico)."""
     if isinstance(no, dict):
-        if no.get("type") == "text":
+        tipo = no.get("type")
+        if tipo in ("text", "embed"):          # embed = gema/habilidade com ícone no meio do texto
             return no.get("text", "")
+        if tipo == "linebreak":
+            return "\n"
+        if tipo == "horizontalrule":
+            return "\n"
+        if tipo == "rotation":                 # rotação de habilidades: A → B → C
+            d = no.get("data") or {}
+            nomes = [((x.get("entity") or {}).get("name") or "") for x in (d.get("opener") or []) + (d.get("loop") or [])]
+            nomes = [n for n in nomes if n]
+            return ("Rotação: " + " → ".join(nomes) + "\n") if nomes else ""
         filhos = no.get("children") or (no.get("root") or {}).get("children") or []
-        sep = "\n" if no.get("type") in ("paragraph", "heading", "listitem", "root") else ""
-        return "".join(_texto_lexical(f) for f in filhos) + sep
+        sep = "\n" if tipo in ("paragraph", "heading", "listitem", "root", "rotation-title", "rotation-description",
+                                "collapsible-title", "quote") else ""
+        aninhada = any(isinstance(f, dict) and f.get("type") == "list" for f in filhos)
+        pre = "• " if tipo == "listitem" and not aninhada else ""
+        if aninhada:
+            sep = ""
+        return pre + "".join(_texto_lexical(f) for f in filhos) + sep
     if isinstance(no, list):
         return "".join(_texto_lexical(f) for f in no)
     return ""
@@ -115,7 +130,24 @@ def importar_maxroll(pid):
     classe_asc = dados.get("profiles", [{}])[0].get("ascendancy", "")
     notas_gerais = _texto_lexical(dados.get("globalNotes")).strip()
     return {"nome": bruto.get("name", "Build do Maxroll"), "fonte": "Maxroll", "url": f"https://maxroll.gg/poe2/planner/{pid}",
-            "asc_id": classe_asc, "classe": "", "ascensao": "", "perfis": perfis, "notas": notas_gerais[:6000]}
+            "asc_id": classe_asc, "classe": "", "ascensao": "", "perfis": perfis, "notas": notas_gerais[:6000],
+            "notas_v": 2}
+
+
+def renovar_notas(build):
+    """Builds do Maxroll importadas antes da 1.3.8 perderam os nomes das gemas no meio das notas: busca de novo só as notas."""
+    m = R_MAXROLL.search(build.get("url") or "")
+    if not m:
+        return build
+    novo = importar_maxroll(m.group(1))
+    por_nome = {p["nome"]: p.get("notas", "") for p in novo["perfis"]}
+    for p in build.get("perfis", []):
+        if p.get("nome") in por_nome:
+            p["notas"] = por_nome[p["nome"]]
+    build["notas"] = novo.get("notas", "")
+    build["notas_v"] = 2
+    gravar_json(os.path.join(PASTA_BUILDS, build["id"] + ".json"), build)
+    return build
 
 
 # ====================================================================== Path of Building
