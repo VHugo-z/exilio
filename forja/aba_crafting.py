@@ -4,7 +4,7 @@ import re
 
 from PySide6.QtCore import QRect, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QFont
-from PySide6.QtWidgets import (QComboBox, QGridLayout, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem,
+from PySide6.QtWidgets import (QLabel, QComboBox, QGridLayout, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem,
                                QPushButton, QSpinBox, QStyledItemDelegate, QStyleOptionViewItem, QTabWidget, QTextBrowser, QTreeWidget, QTreeWidgetItem,
                                QVBoxLayout, QWidget)
 
@@ -21,6 +21,23 @@ PROXIMA = {"normal": "transmutar", "magico": "aumentar", "raro": "exaltar"}
 
 def _h(t):
     return (t or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+class RotuloAlto(QLabel):
+    """Rótulo com quebra de linha que sempre reserva a altura do texto inteiro."""
+
+    def _ajustar(self):
+        h = self.heightForWidth(max(50, self.width()))
+        if h > 0 and h != self.minimumHeight():
+            self.setMinimumHeight(h)
+
+    def setText(self, t):
+        super().setText(t)
+        QTimer.singleShot(0, self._ajustar)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._ajustar()
 
 
 class QuebraLinha(QStyledItemDelegate):
@@ -98,7 +115,7 @@ class AbaCrafting(QWidget):
         self.cab = CabecalhoItem()
         vm.addWidget(self.cab)
         self.card = QTextBrowser()
-        self.card.setMinimumHeight(120)
+        self.card.setMinimumHeight(64)
         vm.addWidget(self.card, 1)
         hv = QHBoxLayout()
         hv.addWidget(tema.Rotulo("Versão", tema.BEGE, 10, versalete=False))
@@ -129,9 +146,24 @@ class AbaCrafting(QWidget):
         self._cols = 0
         self._arrumar_moedas(4)
         vm.addLayout(self.grade)
+        # conselho: vale continuar ou parar e vender?
+        self.lb_conselho = RotuloAlto()
+        self.lb_conselho.setFont(tema.fonte(10, versalete=False))
+        self.lb_conselho.setStyleSheet(f"color:{tema.BEGE}; background:transparent;")
+        self.lb_conselho.setWordWrap(True)
+        self.lb_conselho.setTextFormat(Qt.RichText)
+        vm.addWidget(self.lb_conselho)
+        self._hp = hp = QHBoxLayout()
         self.lb_gastos = tema.Rotulo("", tema.APAGADO, 9.5, versalete=False)
         self.lb_gastos.setWordWrap(True)
-        vm.addWidget(self.lb_gastos)
+        hp.addWidget(self.lb_gastos, 1)
+        self.bt_preco = QPushButton("Ver preço")
+        self.bt_preco.setToolTip("Quanto o item vale agora no mercado de jogadores e onde vender.\n"
+                                 "Busca itens parecidos no site de trade (usa 1 busca do limite do site).")
+        self.bt_preco.clicked.connect(self._ver_preco)
+        vm.addLayout(hp)
+        self._cols = 0
+        self._arrumar_moedas(4)
         raiz.addWidget(meio, 2)
 
         # ---- direita: o que pode vir
@@ -174,7 +206,11 @@ class AbaCrafting(QWidget):
         vd.addWidget(self.lb_nota)
         raiz.addWidget(dir_, 3)
 
+        self._custos = {}        # (moeda, versão) -> preço em Exalted (poe.ninja)
+        self._div = None
+        self._preco = None       # (assinatura do item, ex típico ou None, total de anúncios)
         self._carregar()
+        self._carregar_custos()
 
     def _arrumar_moedas(self, cols):
         if cols == self._cols:
@@ -182,6 +218,11 @@ class AbaCrafting(QWidget):
         self._cols = cols
         for i, b in enumerate(self.botoes.values()):
             self.grade.addWidget(b, i // cols, i % cols)
+        if hasattr(self, "bt_preco"):
+            if cols == 3:      # tela estreita: usa o espaço vago da grade
+                self.grade.addWidget(self.bt_preco, len(self.botoes) // 3, len(self.botoes) % 3)
+            else:
+                self._hp.addWidget(self.bt_preco)
 
     def resizeEvent(self, e):
         self._arrumar_moedas(4 if self.width() >= 1150 else 3)   # janela estreita: 3 por linha
@@ -249,6 +290,84 @@ class AbaCrafting(QWidget):
         if self.sim:
             self.sim.item.ilvl = n
             self._render()
+
+    # ---------------------------------------------------------------- preços
+    def _carregar_custos(self):
+        av = getattr(self.ctx, "avaliador", None)
+        if not av:
+            return
+
+        def buscar():
+            liga = av.liga()
+            custos = {k: self.ctx.trade.valor_ninja_ex(liga, sid) for k, sid in C.NINJA.items()}
+            return {k: v for k, v in custos.items() if v}, self.ctx.trade.taxas(liga).get("divine")
+        self._t_custos = Tarefa(buscar)
+        self._t_custos.ok.connect(lambda r: (setattr(self, "_custos", r[0]), setattr(self, "_div", r[1]),
+                                             self._render()))
+        self._t_custos.start()
+
+    def _assinatura(self):
+        it = self.sim.item
+        return (it.base, it.ilvl, it.raridade, tuple((m["id"], tuple(m["vals"])) for m in it.mods))
+
+    def _texto_jogo(self):
+        """O item simulado no formato da cópia avançada do jogo (Ctrl+Alt+C), para a busca de preço."""
+        it, base = self.sim.item, self.dados.bases[self.sim.item.base]
+        rar = {"normal": "Normal", "magico": "Magic", "raro": "Rare"}[it.raridade]
+        partes = [f"Item Class: {base['classe']}\nRarity: {rar}\n" + ("Crafted Item\n" if rar == "Rare" else "")
+                  + base["nome"], f"Item Level: {it.ilvl}"]
+        mods = []
+        for m in it.mods:
+            md = self.dados.mods[m["id"]]
+            tier = self._tier_de(base, m["id"], m["tipo"])
+            tipo = "Prefix" if m["tipo"] == "prefix" else "Suffix"
+            mods.append(f'{{ {tipo} Modifier "{md["nome"]}" (Tier: {tier}) }}\n' + C.texto_rolado(md, m["vals"]))
+        if mods:
+            partes.append("\n".join(mods))
+        return "\n--------\n".join(partes)
+
+    def _ver_preco(self):
+        if not self.sim or not self.sim.item.mods:
+            self.lb_gastos.setText("Coloque modificadores no item antes de ver o preço.")
+            return
+        from .itemparser import ler
+        from .trade import LimiteAtingido
+        item = ler(self._texto_jogo())
+        av = self.ctx.avaliador
+        assin = self._assinatura()
+        self.bt_preco.setEnabled(False)
+        self.lb_gastos.setText("Buscando itens parecidos no mercado...")
+
+        def buscar():
+            try:
+                r = av.avaliar(item, av.filtros_padrao(item), afrouxar=True)
+            except LimiteAtingido as e:
+                return ("limite", e.segundos)
+            return ("ok", r)
+
+        def pronto(res):
+            self.bt_preco.setEnabled(True)
+            if res[0] == "limite":
+                self.lb_gastos.setText(f"O site de trade pediu para esperar {res[1]} s antes da próxima busca.")
+                return
+            r = res[1]
+            self._preco = (assin, r.tipico_ex, r.total)
+            self._render()
+        self._t_preco = Tarefa(buscar)
+        self._t_preco.ok.connect(pronto)
+        self._t_preco.falha.connect(lambda m: (self.bt_preco.setEnabled(True),
+                                               self.lb_gastos.setText(f"Não consegui buscar o preço: {m}")))
+        self._t_preco.start()
+
+    def _gasto_ex(self):
+        total, falta = 0.0, False
+        for chave, q in self.sim.gastos.items():
+            v = self._custos.get(chave)
+            if v is None:
+                falta = True
+            else:
+                total += v * q
+        return total, falta
 
     # ---------------------------------------------------------------- build
     def _grupos_build(self):
@@ -339,9 +458,16 @@ class AbaCrafting(QWidget):
             b.setEnabled(self.sim.pode(m))
         self.bt_desfazer.setEnabled(bool(self.sim.historico))
         g = self.sim.gastos
-        self.lb_gastos.setText("Usado: " + ", ".join(f"{n} x{q}" for n, q in g.items()) if g else
-                               "Escolha uma moeda para começar. A simulação usa as regras do jogo; os resultados são sorteados.")
-        self._render_listas(base, it, grupos, versao)
+        if g:
+            gasto, falta = self._gasto_ex()
+            texto = "Usado: " + ", ".join(f"{C.nome_moeda(m, v)} x{q}" for (m, v), q in g.items())
+            if gasto:
+                texto += f"  (~{C._fmt(gasto)}{' ou mais' if falta else ''})"
+            self.lb_gastos.setText(texto)
+        else:
+            self.lb_gastos.setText("Escolha uma moeda para começar. Os resultados são sorteados.")
+        p_bom = self._render_listas(base, it, grupos, versao)
+        self._render_conselho(base, it, grupos, versao, p_bom)
 
     def _texto_build(self, slot, grupos):
         if not grupos:
@@ -391,14 +517,14 @@ class AbaCrafting(QWidget):
         return "?"
 
     def _render_listas(self, base, it, grupos, versao):
-        moeda = PROXIMA[it.raridade]
+        moeda = self._proxima(it)
         if it.raridade == "raro" and len(it.mods) >= 6:
             moeda = None
         chances = self.sim.chances(moeda, versao) if moeda else {}
         nome_moeda = dict((m, n) for m, n, _ in C.MOEDAS).get(moeda, "")
         # chance de vir algo que a build pede
+        boa = sum(c for mid, c in chances.items() if self._bom(base, mid, grupos))
         if moeda and grupos:
-            boa = sum(c for mid, c in chances.items() if self._quer(self.dados.mods[mid]["texto"], grupos))
             self.lb_chance.setText(f"Chance de o próximo <b>{nome_moeda}</b> trazer algo que a build pede: "
                                    f"<b style='color:{tema.VERDE}'>{boa * 100:.0f}%</b>")
         elif moeda:
@@ -455,3 +581,53 @@ class AbaCrafting(QWidget):
                         filho.setForeground(c, corf)
                     pai.addChild(filho)
                 arv.addTopLevelItem(pai)
+        return boa
+
+    # ---------------------------------------------------------------- conselho
+    def _proxima(self, it):
+        if it.raridade == "magico" and not sum(max(0, v) for v in it.espacos_livres().values()):
+            return "regal"
+        return PROXIMA[it.raridade]
+
+    def _bom(self, base, mid, grupos, tipo=None):
+        """Modificador "bom": o que a build pede; sem build, um dos 3 melhores tiers do tipo."""
+        md = self.dados.mods[mid]
+        if grupos:
+            return bool(self._quer(md["texto"], grupos))
+        t = self._tier_de(base, mid, tipo or ("prefix" if self._eh_prefixo(base, mid) else "suffix"))
+        return isinstance(t, int) and t <= 3
+
+    def _eh_prefixo(self, base, mid):
+        return any(mid == m for lst in self.dados.ts[base["ts"]]["prefix"].values() for m, _n in lst)
+
+    def _render_conselho(self, base, it, grupos, versao, p_bom):
+        d = self.dados
+        bons = [m for m in it.mods if self._bom(base, m["id"], grupos, m["tipo"])]
+        otimos = [m for m in bons if isinstance(self._tier_de(base, m["id"], m["tipo"]), int)
+                  and self._tier_de(base, m["id"], m["tipo"]) <= 3]
+        livres = sum(max(0, v) for v in it.espacos_livres().values())
+        prox = self._proxima(it)
+        info = {"raridade": it.raridade, "n_mods": len(it.mods), "livres": livres, "tem_build": bool(grupos),
+                "bons": len(bons), "otimos": len(otimos), "p_bom": p_bom, "prox": C.nome_moeda(prox, versao),
+                "custo_prox": self._custos.get((prox, versao if prox in C.NIVEL_MOEDA else "comum")),
+                "custo_caos": self._custos.get(("caos", versao))}
+        if it.raridade == "raro" and len(it.mods) >= 6:
+            # Caos: tira 1 ao acaso e coloca outro no espaço que abriu
+            nivel = C.NIVEL_MOEDA["caos"].get(versao, 0)
+            traz = 0.0
+            for m in it.mods:
+                cands = d.candidatos(it, nivel_min=nivel, sem=m)
+                total = sum(w for _, _, w in cands)
+                if total:
+                    traz += sum(w for mid, _, w in cands if self._bom(base, mid, grupos)) / total
+            info["caos_traz_bom"] = traz / len(it.mods)
+            info["caos_tira_bom"] = len(bons) / len(it.mods)
+        C.TAXA_DIV = self._div
+        titulo, cor, texto = C.conselho(info)
+        preco = ""
+        if self._preco and self._preco[0] == self._assinatura():
+            gasto, _f = self._gasto_ex()
+            preco = "<br>" + _h(C.onde_vender(self._preco[1], gasto, self._div))
+        elif it.raridade != "normal":
+            preco = f" <span style='color:{tema.APAGADO}'>Ver preço: quanto vale e onde vender.</span>"
+        self.lb_conselho.setText(f"<b style='color:{cor}'>{_h(titulo)}</b> &nbsp;{_h(texto)}{preco}")

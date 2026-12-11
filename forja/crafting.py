@@ -289,6 +289,26 @@ class Item:
         return {"prefix": lp - self.contar("prefix", sem), "suffix": ls - self.contar("suffix", sem)}
 
 
+def nome_moeda(moeda, versao="comum"):
+    if moeda not in NIVEL_MOEDA:
+        versao = "comum"
+    return dict((m, n) for m, n, _ in MOEDAS)[moeda] + {"maior": " Maior", "perfeita": " Perfeita"}.get(versao, "")
+
+
+# id da moeda no poe.ninja (para o custo de cada passo)
+NINJA = {
+    ("transmutar", "comum"): "transmute", ("transmutar", "maior"): "greater-orb-of-transmutation",
+    ("transmutar", "perfeita"): "perfect-orb-of-transmutation",
+    ("aumentar", "comum"): "aug", ("aumentar", "maior"): "greater-orb-of-augmentation",
+    ("aumentar", "perfeita"): "perfect-orb-of-augmentation",
+    ("regal", "comum"): "regal", ("regal", "maior"): "greater-regal-orb", ("regal", "perfeita"): "perfect-regal-orb",
+    ("exaltar", "comum"): "exalted", ("exaltar", "maior"): "greater-exalted-orb",
+    ("exaltar", "perfeita"): "perfect-exalted-orb",
+    ("caos", "comum"): "chaos", ("caos", "maior"): "greater-chaos-orb", ("caos", "perfeita"): "perfect-chaos-orb",
+    ("alquimia", "comum"): "alch", ("anular", "comum"): "annul", ("divino", "comum"): "divine",
+}
+
+
 class Simulador:
     """Aplica moedas num Item, guardando o histórico para desfazer."""
 
@@ -331,8 +351,10 @@ class Simulador:
             return None
         nivel = NIVEL_MOEDA.get(moeda, {}).get(versao, 0)
         self.historico.append((self.item.copia(), dict(self.gastos)))
-        nome = dict((m, n) for m, n, _ in MOEDAS)[moeda] + ({"maior": " Maior", "perfeita": " Perfeita"}.get(versao, ""))
-        self.gastos[nome] = self.gastos.get(nome, 0) + 1
+        if moeda not in NIVEL_MOEDA:
+            versao = "comum"          # só Transmutação, Aumento, Régio, Exaltado e Caos têm Maior/Perfeita
+        nome = nome_moeda(moeda, versao)
+        self.gastos[(moeda, versao)] = self.gastos.get((moeda, versao), 0) + 1
         it = self.item
         if moeda == "transmutar":
             it.raridade = "magico"
@@ -391,6 +413,87 @@ class Simulador:
     def chances(self, moeda, versao="comum"):
         """{mid: chance} do próximo modificador que a moeda colocaria (para as que adicionam 1)."""
         nivel = NIVEL_MOEDA.get(moeda, {}).get(versao, 0)
-        c = self.dados.candidatos(self.item, nivel_min=nivel)
+        item = self.item
+        if moeda == "regal":            # o Régio vira raro antes de colocar o modificador
+            item = item.copia()
+            item.raridade = "raro"
+        c = self.dados.candidatos(item, nivel_min=nivel)
         total = sum(w for _, _, w in c)
         return {mid: w / total for mid, _, w in c} if total else {}
+
+
+# ---------------------------------------------------------------- vale continuar?
+TAXA_DIV = None   # quantos Exalted vale 1 Divine (preenchido pela aba)
+
+
+def _fmt(ex):
+    if ex is None:
+        return "?"
+    if TAXA_DIV and ex >= TAXA_DIV * 0.8:
+        return f"{ex / TAXA_DIV:.1f} div"
+    return f"{ex:.2f} ex" if ex < 0.95 else (f"{ex:.1f} ex".replace(".0 ", " ") if ex < 10 else f"{ex:.0f} ex")
+
+
+def conselho(c):
+    """(título, cor, texto) dizendo se vale continuar o craft ou parar e vender.
+
+    c: raridade, n_mods, livres (espaços livres), tem_build, bons (mods que a build pede), otimos (bons com tier
+    alto), p_bom (chance de a próxima moeda que adiciona trazer algo da build), prox (nome dessa moeda),
+    custo_prox (ex), caos_tira_bom / caos_traz_bom (chances num Caos), custo_caos, gasto (ex já gasto),
+    preco (ex típico no mercado ou None)."""
+    VERDE, AMARELO, VERMELHO, CINZA = "#8fc46f", "#e0c060", "#d0614f", "#b3a17f"
+    bons, otimos, livres, p = c["bons"], c["otimos"], c["livres"], c["p_bom"]
+    alvo = "algo que a build pede" if c["tem_build"] else "um modificador de tier alto"
+    custo = f" (cada {c['prox']} custa ~{_fmt(c['custo_prox'])})" if c.get("custo_prox") else ""
+    if c["raridade"] == "normal":
+        return ("Comece", VERDE, "Item normal: Transmutação ou Alquimia custam pouco. Ainda não há o que vender.")
+    if c["raridade"] == "magico":
+        if bons:
+            return ("Vale continuar", VERDE, f"Já tem {bons} modificador(es) bom(ns). Aumento e Régio são baratos"
+                    f"{custo}: continue para virar raro.")
+        if livres:
+            return ("Vale continuar", VERDE, f"Ainda tem espaço e as moedas desta fase são baratas{custo}. "
+                    f"Chance de vir {alvo} no próximo {c['prox']}: {p * 100:.0f}%.")
+        return ("Base fraca até agora", AMARELO, f"Nada bom ainda. Um {c['prox']} traz {alvo} {p * 100:.0f}% "
+                f"das vezes{custo}. Se não vier, recomece com outra base e venda esta ao vendedor do jogo (NPC).")
+    # raro
+    if livres:
+        if otimos >= 3:
+            return ("Pode parar: item bom", VERDE, f"Já tem {otimos} modificador(es) forte(s). Ainda há {livres} espaço(s): "
+                    f"um {c['prox']} não estraga nada, mas só traz {alvo} {p * 100:.0f}% das vezes{custo}. "
+                    "Se o preço no mercado já cobre o gasto, use ou venda agora.")
+        if p >= 0.25:
+            return ("Vale continuar", VERDE, f"{p * 100:.0f}% de chance de o próximo {c['prox']} trazer {alvo}"
+                    f"{custo}, e ele nunca tira o que já tem.")
+        if p > 0:
+            media = f" Em média ~{_fmt(c['custo_prox'] / p)} por acerto." if c.get("custo_prox") else ""
+            return ("Arriscado", AMARELO, f"Só {p * 100:.0f}% de chance de vir {alvo} no próximo {c['prox']}.{media} "
+                    "Se o item já vale mais do que isso no mercado, pare e venda.")
+        return ("Melhor parar", VERMELHO, f"Os espaços que sobram não aceitam {alvo} neste item. "
+                "Gastar mais aqui não melhora o que interessa: use ou venda.")
+    # raro cheio: só Caos/Anulação mexem
+    tira, traz = c.get("caos_tira_bom", 0), c.get("caos_traz_bom", 0)
+    custo_c = f" Cada Caos custa ~{_fmt(c['custo_caos'])}." if c.get("custo_caos") else ""
+    if bons >= 4 or otimos >= 3:
+        return ("Pare e venda (ou use)", VERDE, f"Item cheio e bom ({bons} modificador(es) da build). Um Caos tem "
+                f"{tira * 100:.0f}% de chance de tirar um deles.{custo_c} Melhor ficar com ele ou vender.")
+    if traz > tira:
+        return ("Caos pode valer", AMARELO, f"Item cheio com {bons} modificador(es) bom(ns). Num Caos, {traz * 100:.0f}% "
+                f"de vir algo bom contra {tira * 100:.0f}% de perder um.{custo_c} É aposta: pare quando o preço "
+                "no mercado cobrir o que você gastou.")
+    return ("Melhor parar", VERMELHO, f"Item cheio e o Caos mais atrapalha do que ajuda ({tira * 100:.0f}% de perder algo "
+            f"bom, {traz * 100:.0f}% de ganhar).{custo_c} Venda (se valer algo) e recomece com outra base.")
+
+
+def onde_vender(preco, gasto, taxa_div=None):
+    """Frase de onde vender, a partir do preço típico (ex) que o mercado de jogadores mostrou."""
+    if preco is None:
+        return "Mercado: ninguém vende algo parecido, o preço é incerto. Anuncie e veja se aparece oferta."
+    valor = _fmt(preco)
+    if preco < 1:
+        return f"Mercado: ~{valor}. Não compensa anunciar: venda ao vendedor do jogo (NPC)."
+    frase = f"Mercado de jogadores: parecidos saem por ~{valor}."
+    if gasto:
+        frase += (" Já cobre o gasto: vender agora dá lucro." if preco >= gasto else
+                  f" Ainda não cobre o gasto (~{_fmt(gasto)}).")
+    return frase
