@@ -22,6 +22,10 @@ ASC_PT = {
     "amazona": "Amazon", "ritualista": "Ritualist", "estrategista": "Tactician", "tático": "Tactician",
     "legionário da gema": "Gemling Legionnaire", "legionário de gemas": "Gemling Legionnaire", "caçador de bruxas": "Witchhunter",
     "xamã": "Shaman", "oráculo": "Oracle",
+    # novas da 1.0 (os nomes em português do jogo podem variar; o inglês sempre funciona)
+    "assassino": "Assassin", "assassina": "Assassin", "infiltrador": "Infiltrator", "infiltradora": "Infiltrator",
+    "cavaleiro": "Knight", "mestre de armas": "Master at Arms", "caminhante espiritual": "Spirit Walker",
+    "andarilho espiritual": "Spirit Walker",
 }
 CLASSE_PT = {
     "feiticeira": "Sorceress", "bruxa": "Witch", "guerreiro": "Warrior", "monge": "Monk", "mercenário": "Mercenary",

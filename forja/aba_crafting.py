@@ -232,6 +232,7 @@ class AbaCrafting(QWidget):
     def _carregar(self):
         self.dados = C.Dados.carregar()
         if self.dados:
+            self._esconder_vazias()
             self._listar_bases()
         else:
             self.card.setHtml(f"<p style='color:{tema.APAGADO}'>Baixando os dados de crafting do jogo "
@@ -246,7 +247,21 @@ class AbaCrafting(QWidget):
     def _recarregar(self):
         atual = self.lista.currentItem().data(Qt.UserRole) if self.lista.currentItem() else None
         self.dados = C.Dados.carregar()
+        self._esconder_vazias()
         self._listar_bases(selecionar=atual)
+
+    def _esconder_vazias(self):
+        """Mostra só os tipos de item que existem nos dados (os novos da 1.0 aparecem quando o RePoE trouxer)."""
+        atual = self.cb_classe.currentData()
+        tem = {b["classe"] for b in self.dados.bases.values()}
+        self.cb_classe.blockSignals(True)
+        self.cb_classe.clear()
+        for c, n, _ in C.CLASSES:
+            if c in tem:
+                self.cb_classe.addItem(n, c)
+        i = self.cb_classe.findData(atual)
+        self.cb_classe.setCurrentIndex(max(0, i))
+        self.cb_classe.blockSignals(False)
 
     def _listar_bases(self, *_, selecionar=None):
         if not self.dados:
