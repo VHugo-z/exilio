@@ -3,13 +3,14 @@ import html
 import re
 import webbrowser
 
-from PySide6.QtCore import QPointF, Qt, Signal
+from PySide6.QtCore import QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QHBoxLayout, QPlainTextEdit, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
                                QProgressBar, QPushButton, QTextBrowser, QVBoxLayout, QWidget)
 
 from . import builds as B
 from . import catalogo as CAT
+from . import imagens as IMG
 from .arvore import NOME_CLASSE_PT
 from . import traducao as TR
 from .advisor import achar_claude
@@ -134,6 +135,9 @@ class AbaBuilds(QWidget):
         self.txt.setOpenLinks(False)          # links do Maxroll abrem no navegador; "importar:" importa o guia
         self.txt.anchorClicked.connect(self._link)
         self.txt.document().setDefaultStyleSheet(tema.CSS_DOC)
+        self._img_faltando = set()
+        self._t_img = QTimer(self, singleShot=True, interval=400, timeout=self._redesenhar_imagens)
+        IMG.carregador().pronto.connect(self._imagem_pronta)
         d.addWidget(self.txt, 1)
         h3 = QHBoxLayout()
         b1 = QPushButton("Ver na árvore")
@@ -476,15 +480,17 @@ class AbaBuilds(QWidget):
                 for g in et["grupos"]:
                     skill = [x for x in g if x.get("tipo") != "suporte"]
                     sup = [x for x in g if x.get("tipo") == "suporte"]
-                    principal = ", ".join(html.escape(x["nome"]) for x in skill) or html.escape(g[0]["nome"])
+                    principal = ", ".join(self._img(x["nome"], 20) + html.escape(x["nome"]) for x in skill) or \
+                        self._img(g[0]["nome"], 20) + html.escape(g[0]["nome"])
                     linha = f"<b>{principal}</b>"
                     if sup:
-                        linha += f" <span style='color:{tema.APAGADO}'>+ " + ", ".join(html.escape(x["nome"]) for x in sup) + "</span>"
+                        linha += f" <span style='color:{tema.APAGADO}'>+ " + ", ".join(
+                            self._img(x["nome"], 18) + html.escape(x["nome"]) for x in sup) + "</span>"
                     linhas.append(f"<li>{linha}</li>")
                 partes.append(f"<h4 style='margin-bottom:2px'>{cab}</h4><ul>{''.join(linhas)}</ul>")
         if p["itens"]:
             partes.append("<h3>Itens</h3><table>" + "".join(
-                f"<tr><td style='color:{tema.APAGADO}'>{html.escape(i['slot'])}</td>"
+                f"<tr><td>{self._img_item(i)}</td><td style='color:{tema.APAGADO}'>{html.escape(i['slot'])}</td>"
                 f"<td style='color:{tema.COR_RARIDADE.get({'rare': 'raro', 'unique': 'unico', 'magic': 'magico'}.get((i.get('raridade') or '').lower(), 'normal'), tema.BEGE)}'>"
                 f"{html.escape(i['titulo'])}</td></tr>" for i in p["itens"]) + "</table>")
         if p.get("stats"):
@@ -518,6 +524,45 @@ class AbaBuilds(QWidget):
         self.txt.setHtml("".join(partes))
 
     # ---------- notas do autor coladas pelo usuário ----------
+    # ---------- imagens ----------
+    def _img(self, nome, tam=20):
+        """Imagem de gema/item pelo nome em inglês (as builds vêm em inglês)."""
+        from .aba_gemas import nome_gema
+        url = IMG.url_item(base=nome_gema(nome)) or IMG.url_item(base=nome)
+        if not url:
+            return ""
+        tag = IMG.html_img(url, tam)
+        if not tag:
+            self._img_faltando.add(url)
+            return ""
+        return tag + " "
+
+    def _img_item(self, i):
+        unico = (i.get("raridade") or "").lower() == "unique"
+        linhas = [l.strip() for l in (i.get("texto") or "").split("\n") if l.strip()]
+        base = linhas[1] if unico and len(linhas) > 1 and linhas[0] == i["titulo"] else (linhas[0] if linhas else i["titulo"])
+        url = IMG.url_item(base=base, unico=i["titulo"] if unico else None) or IMG.url_item(base=i["titulo"])
+        if not url:
+            return ""
+        tag = IMG.html_img(url, 34)
+        if not tag:
+            self._img_faltando.add(url)
+        return tag
+
+    def _redesenhar_imagens(self):
+        """Imagens que acabaram de baixar: redesenha sem perder a posição da rolagem."""
+        if not self.isVisible():
+            return
+        barra = self.txt.verticalScrollBar()
+        pos = barra.value()
+        self._render()
+        barra.setValue(pos)
+
+    def _imagem_pronta(self, url):
+        if url in self._img_faltando:
+            self._img_faltando.discard(url)
+            self._t_img.start()
+
     def _colar_notas(self):
         b = self._atual()
         if not b:

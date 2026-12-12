@@ -1,13 +1,14 @@
 """Aba Personagem: lista de personagens no estilo da tela de seleção do jogo, situação atual e equipamento."""
 import time
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
 from PySide6.QtWidgets import (QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
                                QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox,
                                QTextBrowser, QVBoxLayout, QWidget)
 
 from . import builds as B
+from . import imagens as IMG
 from . import tema
 from .catalogo import nos_da_build
 from .itemparser import ler
@@ -333,6 +334,10 @@ class AbaPersonagem(QWidget):
         self.sec_equip = tema.Secao("Equipamento salvo")
         dirb.addWidget(self.sec_equip)
         self.lista = QListWidget()
+        self.lista.setIconSize(QSize(30, 30))
+        self._esperando_img = set()
+        IMG.carregador().pronto.connect(self._imagem_pronta)
+        IMG.carregador().aprendeu.connect(self._aprendeu_imagem)
         self.lista.itemDoubleClicked.connect(self.ver_item)
         self.lista.currentItemChanged.connect(lambda a, b: self._mostrar_foco(a))
         dirb.addWidget(self.lista, 2)
@@ -490,6 +495,15 @@ class AbaPersonagem(QWidget):
         b["notas"] = self.notas.toPlainText().strip()
         self.ctx.salvar_perfil()
 
+    def _aprendeu_imagem(self):
+        self._chave_equip = None
+        self.atualizar_equip()
+
+    def _imagem_pronta(self, url):
+        if url in self._esperando_img:
+            self._chave_equip = None     # redesenha a lista com a imagem nova
+            self.atualizar_equip()
+
     def atualizar_equip(self):
         nome = self.ctx.personagem()
         eq = self.ctx.equipamento()
@@ -503,6 +517,7 @@ class AbaPersonagem(QWidget):
         atual = getattr(self, "_slot_sel", None)   # lido antes do clear(), que desmarca a lista
         self.lista.blockSignals(True)
         self.lista.clear()
+        self._esperando_img = set()
         self.sec_equip.setText(f"Equipamento de {nome}" if nome else "Equipamento salvo")
         for slot in SLOTS:
             if slot in eq:
@@ -511,6 +526,23 @@ class AbaPersonagem(QWidget):
                 li.setData(Qt.UserRole, slot)
                 if it:
                     li.setForeground(QColor(tema.COR_RARIDADE.get(it.raridade, tema.TEXTO)))
+                    base = it.base
+                    if it.raridade == "magico" and hasattr(self.ctx, "avaliador"):
+                        try:
+                            base = self.ctx.avaliador._base_real(it)    # mágico traz prefixo/sufixo no nome
+                        except Exception:
+                            pass
+                    url = IMG.url_item(base=base, unico=it.nome if it.raridade == "unico" else None)
+                    pm = IMG.carregador().pixmap(url, 30) if url else None
+                    if pm:
+                        li.setIcon(QIcon(pm))
+                    elif url:
+                        self._esperando_img.add(url)
+                    elif it.raridade in ("normal", "magico", "raro", "unico") and hasattr(self.ctx, "trade"):
+                        IMG.carregador().procurar_no_trade(
+                            self.ctx.trade, self.ctx.avaliador.liga, it.idioma,
+                            base=None if base == it.base and it.raridade == "magico" else base,
+                            unico=it.nome if it.raridade == "unico" else None)
                 self.lista.addItem(li)
             elif slot in self._foco:
                 li = QListWidgetItem(f"{slot}:  (nada salvo)")

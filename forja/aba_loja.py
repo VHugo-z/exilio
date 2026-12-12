@@ -8,13 +8,14 @@ import re
 import time
 import webbrowser
 
-from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QGuiApplication
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QGuiApplication, QIcon
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QCompleter, QDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
                                QListWidget, QListWidgetItem, QPushButton, QScrollArea, QSpinBox, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
 from . import crafting as C
+from . import imagens as IMG
 from . import tema
 from .base import PASTA_DADOS, gravar_json, ler_json, log
 from .overlay import Tarefa
@@ -118,7 +119,8 @@ def ler_anuncio(d, taxas, onde):
             "em_ex": em_ex, "nome": it.get("name") or "", "base": it.get("typeLine") or it.get("baseType") or "",
             "raridade": (it.get("rarity") or "").lower(), "ilvl": it.get("ilvl"), "mods": mods,
             "vendedor": conta.get("lastCharacterName") or conta.get("name") or "", "online": bool(conta.get("online")),
-            "onde": onde, "whisper": ls.get("whisper") or "", "corrompido": bool(it.get("corrupted"))}
+            "onde": onde, "whisper": ls.get("whisper") or "", "corrompido": bool(it.get("corrupted")),
+            "icone": it.get("icon") or ""}
 
 
 def procurar(trade, liga, idioma, f, onde, taxas):
@@ -131,7 +133,9 @@ def procurar(trade, liga, idioma, f, onde, taxas):
         ids = r.get("result", [])[:POR_BUSCA]
         if ids:
             for d in trade.detalhes(ids, r["id"], idioma):
+                IMG.aprender(d.get("item"))
                 anuncios.append(ler_anuncio(d, taxas, st))
+    IMG.salvar_aprendidas()
     anuncios.sort(key=lambda a: (a["em_ex"] is None, a["em_ex"] or 0))
     return anuncios, totais
 
@@ -348,20 +352,21 @@ class AbaLoja(QWidget):
         self.lb_info.setWordWrap(True)
         self.lb_info.setTextFormat(Qt.RichText)
         vd.addWidget(self.lb_info)
-        self.tab = QTableWidget(0, 5)
-        self.tab.setHorizontalHeaderLabels(["Preço", "Item", "Modificadores", "Vendedor", "Onde"])
+        self.tab = QTableWidget(0, 6)
+        self.tab.setHorizontalHeaderLabels(["", "Preço", "Item", "Modificadores", "Vendedor", "Onde"])
+        self.tab.setIconSize(QSize(44, 44))
         self.tab.verticalHeader().hide()
         self.tab.setSelectionBehavior(QTableWidget.SelectRows)
         self.tab.setSelectionMode(QTableWidget.SingleSelection)
         self.tab.setEditTriggers(QTableWidget.NoEditTriggers)
         self.tab.setWordWrap(True)
         cab = self.tab.horizontalHeader()
-        for c, modo in ((0, QHeaderView.ResizeToContents), (1, QHeaderView.Interactive), (2, QHeaderView.Stretch),
-                        (3, QHeaderView.ResizeToContents), (4, QHeaderView.ResizeToContents)):
+        for c, modo in ((0, QHeaderView.Fixed), (1, QHeaderView.ResizeToContents), (2, QHeaderView.Interactive),
+                        (3, QHeaderView.Stretch), (4, QHeaderView.Interactive), (5, QHeaderView.ResizeToContents)):
             cab.setSectionResizeMode(c, modo)
-        self.tab.setColumnWidth(1, 160)
-        cab.setSectionResizeMode(3, QHeaderView.Interactive)
-        self.tab.setColumnWidth(3, 110)
+        self.tab.setColumnWidth(0, 54)
+        self.tab.setColumnWidth(2, 160)
+        self.tab.setColumnWidth(4, 110)
         self.tab.itemSelectionChanged.connect(self._selecao)
         vd.addWidget(self.tab, 1)
         hr = QHBoxLayout()
@@ -380,6 +385,8 @@ class AbaLoja(QWidget):
         vd.addLayout(hr)
         raiz.addWidget(dir_, 1)
 
+        self._icones = {}    # url -> [células da tabela esperando a imagem]
+        IMG.carregador().pronto.connect(self._imagem_pronta)
         self._timer = QTimer(self, interval=500, timeout=self._contar)
         self.esperando.connect(self._comecar_espera)
         trade = getattr(ctx, "trade", None)
@@ -547,8 +554,18 @@ class AbaLoja(QWidget):
         self.bt_site2.setEnabled("online" in self.totais and len(self.totais) > 1)
         self.bt_site.setText("Loja no site" if "securable" in self.totais else "Abrir no site")
 
+    def _imagem_pronta(self, url):
+        pm = IMG.carregador().pixmap(url, 44)
+        for ti in self._icones.pop(url, []):
+            try:
+                if pm:
+                    ti.setIcon(QIcon(pm))
+            except RuntimeError:
+                pass
+
     def _mostrar(self, taxas):
         self.tab.setRowCount(0)
+        self._icones = {}
         cor_rar = {"rare": tema.COR_RARIDADE["raro"], "magic": tema.COR_RARIDADE["magico"],
                    "unique": tema.COR_RARIDADE["unico"], "normal": tema.COR_RARIDADE["normal"]}
         for a in self.anuncios:
@@ -560,18 +577,27 @@ class AbaLoja(QWidget):
                 + ("\nCorrompido" if a["corrompido"] else "")
             mods = "\n".join((f"[{t}] " if t else "") + txt for txt, t in a["mods"])
             onde = NOME_ONDE.get(a["onde"], a["onde"])
-            for c, txt in enumerate((preco, item, mods, a["vendedor"], onde)):
+            ic = QTableWidgetItem()
+            pm = IMG.carregador().pixmap(a["icone"], 44) if a["icone"] else None
+            if pm:
+                ic.setIcon(QIcon(pm))
+            elif a["icone"]:
+                self._icones.setdefault(a["icone"], []).append(ic)
+            self.tab.setItem(r, 0, ic)
+            for c0, txt in enumerate((preco, item, mods, a["vendedor"], onde)):
+                c = c0 + 1
                 ti = QTableWidgetItem(txt)
-                if c == 0:
+                if c == 1:
                     ti.setForeground(QColor(tema.OURO_CLARO))
-                elif c == 1:
-                    ti.setForeground(QColor(cor_rar.get(a["raridade"], tema.TEXTO)))
                 elif c == 2:
+                    ti.setForeground(QColor(cor_rar.get(a["raridade"], tema.TEXTO)))
+                elif c == 3:
                     ti.setForeground(QColor(tema.AZUL_MOD))
-                elif c == 4:
+                elif c == 5:
                     ti.setForeground(QColor(tema.VERDE if a["onde"] == "securable" else tema.BEGE))
                 self.tab.setItem(r, c, ti)
         self.tab.resizeRowsToContents()
+        self.tab.resizeColumnToContents(5)
 
     def _selecao(self):
         r = self.tab.currentRow()

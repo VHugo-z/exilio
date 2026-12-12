@@ -5,10 +5,11 @@ import re
 
 from urllib.parse import quote, unquote
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QHBoxLayout, QTextBrowser, QVBoxLayout, QWidget
 
 from . import gemas_db as GDB
+from . import imagens as IMG
 from . import tema
 
 COR_SKILL = "#e8c97a"
@@ -99,8 +100,22 @@ def _status(k, tem):
     return f"<a href='gema:{quote(k)}'><span style='color:{cor}'>●</span></a> "
 
 
+IMG_FALTANDO = set()   # imagens de gemas pedidas e ainda não baixadas
+
+
+def _img_gema(nome):
+    atual = nome_gema(nome)
+    url = IMG.url_item(base=atual) or IMG.url_item(base=nome)
+    if not url:
+        return ""
+    tag = IMG.html_img(url, 20)
+    if not tag:
+        IMG_FALTANDO.add(url)
+    return tag + " " if tag else ""
+
+
 def _nome_link(nome, cor, negrito=False, riscado=False, k=None):
-    t = html.escape(nome_gema(nome))
+    t = _img_gema(nome) + html.escape(nome_gema(nome))
     if negrito:
         t = f"<b>{t}</b>"
     if riscado:
@@ -134,6 +149,8 @@ class AbaGemas(QWidget):
         self.ordem.document().setDefaultStyleSheet(CSS_LINKS)
         self.ordem.anchorClicked.connect(self._clicou)
         v.addWidget(self.ordem, 1)
+        self._t_img = QTimer(self, singleShot=True, interval=400, timeout=lambda: self.isVisible() and self.atualizar(rolar=False))
+        IMG.carregador().pronto.connect(self._imagem_pronta)
         raiz.addWidget(esq)
 
         dir_ = tema.Moldura()
@@ -184,6 +201,11 @@ class AbaGemas(QWidget):
         self.atualizar(rolar=False)
         self.ordem.verticalScrollBar().setValue(barras[0])
         self.etapas.verticalScrollBar().setValue(barras[1])
+
+    def _imagem_pronta(self, url):
+        if url in IMG_FALTANDO:
+            IMG_FALTANDO.discard(url)
+            self._t_img.start()
 
     def atualizar(self, rolar=True):
         nome = self.ctx.personagem()

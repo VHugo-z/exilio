@@ -10,6 +10,7 @@ from PySide6.QtGui import QColor, QCursor, QGuiApplication, QLinearGradient, QPa
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QTextBrowser,
                                QVBoxLayout, QWidget)
 
+from . import imagens as IMG
 from . import tema
 from .advisor import Conselheiro, montar_contexto
 from .base import log
@@ -195,6 +196,12 @@ class Overlay(QWidget):
         self.cab = CabecalhoItem()
         v.addWidget(self.cab)
         self.bt_fechar = BotaoFecharSobre(self.cab)
+        self.lb_img = QLabel()
+        self.lb_img.setAlignment(Qt.AlignCenter)
+        self.lb_img.hide()
+        v.addWidget(self.lb_img)
+        self._url_img = None
+        IMG.carregador().pronto.connect(self._imagem_pronta)
 
         self.lb_props = QLabel()
         self.lb_props.setAlignment(Qt.AlignCenter)
@@ -338,6 +345,9 @@ class Overlay(QWidget):
             props.append(f"<span style='color:#d20000'>Corrompido</span>")
         if not item.identificado:
             props.append(f"<span style='color:#d20000'>Não identificado</span>")
+        self._url_img = None
+        self.lb_img.hide()
+        self._por_imagem(IMG.url_item(base=item.base, unico=item.nome if item.raridade == "unico" else None))
         self.lb_props.setText(" &nbsp;·&nbsp; ".join(props))
         self.lb_props.setVisible(bool(props))
         idx = self.cb_status.findData(self.ctx.cfg.get("status_mercado", "securable"))
@@ -420,6 +430,21 @@ class Overlay(QWidget):
         self.tarefa.falha.connect(lambda m: g == self.geracao and self._erro(m))
         self.tarefa.start()
 
+    def _imagem_pronta(self, url):
+        if url == self._url_img:
+            self._por_imagem(url)
+
+    def _por_imagem(self, url):
+        """Mostra a imagem do item embaixo do nome (se ainda não baixou, aparece quando chegar)."""
+        if not url:
+            return
+        self._url_img = url
+        pm = IMG.carregador().pixmap(url, 64)
+        if pm:
+            self.lb_img.setPixmap(pm)
+            self.lb_img.show()
+            self.adjustSize()
+
     def _comecar_espera(self, seg):
         self._fim_espera = time.time() + seg
         self._contar_espera()
@@ -439,6 +464,8 @@ class Overlay(QWidget):
     def _resultado(self, r):
         self._buscando = False
         self.res = r
+        if r.icone and not self.lb_img.isVisible():
+            self._por_imagem(r.icone)
         self.bt_buscar.setEnabled(True)
         tit, cor, porque = veredito(r)
         self.lb_veredito.setText(tit)

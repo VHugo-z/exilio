@@ -42,6 +42,7 @@ class Resultado:
     nota: str = ""
     taxas: dict = field(default_factory=dict)
     modo: str = "busca"   # busca | cambio
+    icone: str = ""       # imagem do item (do primeiro anúncio)
 
 
 class Avaliador:
@@ -207,13 +208,19 @@ class Avaliador:
                         taxas=taxas)
         ids = r.get("result", [])[:10]
         if ids:
+            from . import imagens as IMG
             for d in self.trade.detalhes(ids, r["id"], item.idioma):
+                it = d.get("item") or {}
+                IMG.aprender(it)
+                if not res.icone and it.get("icon") and (item.raridade != "unico" or it.get("name") == item.nome):
+                    res.icone = it["icon"]
                 p = (d.get("listing") or {}).get("price") or {}
                 if not p.get("amount"):
                     continue
                 em_ex = self._para_ex(p["amount"], p.get("currency", ""), taxas)
                 vend = ((d.get("listing") or {}).get("account") or {}).get("name", "")
                 res.precos.append((p["amount"], p.get("currency", ""), em_ex, vend))
+            IMG.salvar_aprendidas()
         exs = [p[2] for p in res.precos if p[2] is not None]
         if exs:
             res.minimo_ex = min(exs)

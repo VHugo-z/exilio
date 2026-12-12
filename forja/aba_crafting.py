@@ -3,12 +3,13 @@ O que a build seguida pede para aquele espaço aparece destacado."""
 import re
 
 from PySide6.QtCore import QRect, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QGuiApplication
+from PySide6.QtGui import QColor, QFont, QGuiApplication, QIcon
 from PySide6.QtWidgets import (QLabel, QComboBox, QGridLayout, QHBoxLayout, QInputDialog, QLineEdit, QListWidget, QListWidgetItem,
                                QPushButton, QSpinBox, QStyledItemDelegate, QStyleOptionViewItem, QTabWidget, QTextBrowser, QTreeWidget, QTreeWidgetItem,
                                QVBoxLayout, QWidget)
 
 from . import crafting as C
+from . import imagens as IMG
 from . import tema
 from .foco import GRUPOS, NOME as NOME_GRUPO
 from .overlay import CabecalhoItem, Tarefa
@@ -90,6 +91,7 @@ class AbaCrafting(QWidget):
         self.ed_busca.textChanged.connect(self._listar_bases)
         v.addWidget(self.ed_busca)
         self.lista = QListWidget()
+        self.lista.setIconSize(QSize(26, 26))
         self.lista.currentItemChanged.connect(lambda a, b: self._escolher_base())
         v.addWidget(self.lista, 1)
         h = QHBoxLayout()
@@ -218,8 +220,24 @@ class AbaCrafting(QWidget):
         self._custos = {}        # (moeda, versão) -> preço em Exalted (poe.ninja)
         self._div = None
         self._preco = None       # (assinatura do item, ex típico ou None, total de anúncios)
+        self._icones_lista = {}   # url da imagem -> [itens da lista de bases]
+        IMG.carregador().pronto.connect(self._imagem_pronta)
         self._carregar()
         self._carregar_custos()
+
+    def _url_base(self, b):
+        return IMG.url_da_arte(b.get("art")) or IMG.url_item(b.get("nome"))
+
+    def _imagem_pronta(self, url):
+        pm = IMG.carregador().pixmap(url, 26)
+        for li in self._icones_lista.pop(url, []):
+            try:
+                if pm:
+                    li.setIcon(QIcon(pm))
+            except RuntimeError:     # item já saiu da lista
+                pass
+        if self.sim and self._url_base(self.dados.bases[self.sim.item.base]) == url:
+            self._render()
 
     def _arrumar_moedas(self, cols):
         if cols == self._cols:
@@ -256,6 +274,7 @@ class AbaCrafting(QWidget):
     def _recarregar(self):
         atual = self.lista.currentItem().data(Qt.UserRole) if self.lista.currentItem() else None
         self.dados = C.Dados.carregar()
+        IMG.esquecer_artes()
         self._esconder_vazias()
         self._listar_bases(selecionar=atual)
 
@@ -279,11 +298,18 @@ class AbaCrafting(QWidget):
         busca = self.ed_busca.text().strip().lower()
         self.lista.blockSignals(True)
         self.lista.clear()
+        self._icones_lista = {}
         for bid, b in self.dados.bases_da_classe(classe):
             if busca and busca not in b["nome"].lower():
                 continue
             li = QListWidgetItem(f"{b['nome']}  ({b['nivel']})")
             li.setData(Qt.UserRole, bid)
+            url = self._url_base(b)
+            pm = IMG.carregador().pixmap(url, 26) if url else None
+            if pm:
+                li.setIcon(QIcon(pm))
+            elif url:
+                self._icones_lista.setdefault(url, []).append(li)
             li.setToolTip(self._dica_base(b))
             self.lista.addItem(li)
         self.lista.blockSignals(False)
@@ -503,6 +529,9 @@ class AbaCrafting(QWidget):
     def _html_item(self, base, it, grupos):
         css = f"color:{tema.TEXTO};"
         linhas = []
+        img = IMG.html_img(self._url_base(base), 78)
+        if img:
+            linhas.append(f"<div style='text-align:center'>{img}</div>")
         nomes = {"armour": "Armadura", "evasion": "Evasão", "energy_shield": "Escudo de energia"}
         for k, val in (base.get("def") or {}).items():
             linhas.append(f"<div style='text-align:center;color:{tema.APAGADO}'>{nomes.get(k, k)}: "

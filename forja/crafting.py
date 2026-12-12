@@ -100,9 +100,12 @@ def versao_online():
     return r.headers.get("last-modified", "")
 
 
+FORMATO = 3   # 2: arte (imagem) de cada base, gema e moeda; 3: arte dos únicos
+
+
 def precisa_atualizar():
     d = _ler()
-    if not d:
+    if not d or d.get("formato", 1) < FORMATO:
         return True
     return time.time() - d.get("conferido", 0) > CONFERIR_SEG
 
@@ -117,7 +120,7 @@ def atualizar(aviso=None, forcar=False):
         if d:
             return False
         raise
-    if d and d.get("versao") == ver and not forcar:
+    if d and d.get("versao") == ver and not forcar and d.get("formato", 1) >= FORMATO:
         d["conferido"] = time.time()
         _gravar(d)
         return False
@@ -128,10 +131,17 @@ def atualizar(aviso=None, forcar=False):
         r = requests.get(FONTE + nome + ".min.json", headers=UA, timeout=180)
         r.raise_for_status()
         baixados[nome] = r.json()
+    try:    # arte dos únicos (só para as imagens; sem ela o resto funciona)
+        r = requests.get(FONTE + "uniques.min.json", headers=UA, timeout=60)
+        r.raise_for_status()
+        baixados["uniques"] = r.json()
+    except (requests.RequestException, ValueError) as e:
+        log("crafting: únicos", repr(e))
+        baixados["uniques"] = {}
     if aviso:
         aviso("Organizando os modificadores...")
-    novo = _resumir(baixados["mods"], baixados["base_items"], baixados["mods_by_base"])
-    novo.update(versao=ver, conferido=time.time())
+    novo = _resumir(baixados["mods"], baixados["base_items"], baixados["mods_by_base"], baixados["uniques"])
+    novo.update(versao=ver, conferido=time.time(), formato=FORMATO)
     _gravar(novo)
     return True
 
@@ -143,7 +153,7 @@ def _gravar(d):
     os.replace(ARQ + ".tmp", ARQ)
 
 
-def _resumir(mods, bases, por_base):
+def _resumir(mods, bases, por_base, uniques=None):
     classes = set(NOME_CLASSE)
     out_bases, out_ts, usados = {}, {}, set()
     for classe in classes:
@@ -167,6 +177,7 @@ def _resumir(mods, bases, por_base):
                 out_bases[bid] = {"nome": b["name"], "classe": classe, "nivel": b.get("drop_level", 1),
                                   "tags": b.get("tags", []), "ts": chave, "impl": impl,
                                   "req": b.get("requirements") or {},
+                                  "art": (b.get("visual_identity") or {}).get("dds_file", ""),
                                   "def": {k: v2.get("max") for k, v2 in props.items()
                                           if isinstance(v2, dict) and k in ("armour", "evasion", "energy_shield")}}
     out_mods = {}
@@ -179,7 +190,17 @@ def _resumir(mods, bases, por_base):
                          "pesos": [[w["tag"], w["weight"]] for w in m.get("spawn_weights", [])],
                          "stats": [[s.get("min", 0), s.get("max", 0)] for s in m.get("stats", [])],
                          "tags": m.get("implicit_tags", [])}
-    return {"bases": out_bases, "ts": out_ts, "mods": out_mods}
+    # arte de todos os itens com nome (bases, gemas, moedas...), para as imagens do app
+    artes = {}
+    for b in bases.values():
+        dds = (b.get("visual_identity") or {}).get("dds_file")
+        if b.get("name") and dds and b.get("release_state") == "released":
+            artes.setdefault(b["name"], dds)
+    for u in (uniques or {}).values():
+        dds = (u.get("visual_identity") or {}).get("dds_file")
+        if u.get("name") and dds and not u.get("is_alternate_art"):
+            artes.setdefault(u["name"], dds)
+    return {"bases": out_bases, "ts": out_ts, "mods": out_mods, "artes": artes}
 
 
 # ---------------------------------------------------------------- consultas
