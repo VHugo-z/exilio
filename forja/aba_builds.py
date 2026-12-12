@@ -457,8 +457,20 @@ class AbaBuilds(QWidget):
         ato = (self.ctx.estado_log().ato if self.ctx.estado_log() else None)
         if p["gemas"]:
             partes.append("<h3>Gemas</h3>")
-            for et in p["gemas"]:
-                atual = ato and re.search(rf"\bAct\s*{ato}\b|\bAto\s*{ato}\b", et["etapa"], re.I)
+            aqui = None             # etapas por nível ("Nível 31-40"): a do nível do personagem
+            if not (ato and any(re.search(rf"\b(?:Act|Ato)\s*\d", et["etapa"], re.I) for et in p["gemas"])):
+                from .aba_gemas import nivel_da_etapa
+                nv_pers = int((self.ctx.info_personagem(self.ctx.personagem()) or {}).get("nivel") or 0) \
+                    if self.ctx.personagem() else 0
+                nv, niveis = 0, []
+                for et in p["gemas"]:
+                    nv = nivel_da_etapa(et["etapa"], p.get("nome", ""), nv)
+                    niveis.append(nv)
+                if nv_pers and len(set(niveis)) > 1:
+                    aqui = max([i for i, n in enumerate(niveis) if n <= nv_pers], default=0)
+            for i_et, et in enumerate(p["gemas"]):
+                atual = (i_et == aqui) if aqui is not None else \
+                    (ato and re.search(rf"\bAct\s*{ato}\b|\bAto\s*{ato}\b", et["etapa"], re.I))
                 cab = html.escape(et["etapa"]) + (f" <span style='color:{tema.VERDE}'>(você está aqui)</span>" if atual else "")
                 linhas = []
                 for g in et["grupos"]:
@@ -482,7 +494,7 @@ class AbaBuilds(QWidget):
                   for k in chaves if k in p["stats"]]
             if ls:
                 partes.append("<h3>Metas da build (Path of Building)</h3><table>" + "".join(ls) + "</table>")
-        coladas = b.get("notas_autor") or ""
+        coladas = B.limpar_notas_coladas(b.get("notas_autor") or "")   # notas coladas antes da 1.4.6 também
         notas = coladas or (p.get("notas") or b.get("notas") or "")[:4000]
         if b.get("fonte") == "Maxroll" and b.get("notas_v", 1) < 2 and b["id"] not in self._renovadas:
             self._renovadas.add(b["id"])

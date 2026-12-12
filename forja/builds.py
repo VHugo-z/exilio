@@ -255,16 +255,20 @@ def importar_build_jogo(caminho):
     """Arquivo do planejador de builds do jogo (1.0): árvore, gemas e itens de cada etapa."""
     from . import arvore as ARV
     arquivos = _ler_builds_jogo(caminho)
-    for _, d in arquivos:
-        if not isinstance(d, dict) or not ("passives" in d or "skills" in d):
-            raise ValueError("Esse arquivo não é uma build do planejador do jogo.")
+    chaves = ("passives", "skills", "inventory_slots")
+    arquivos = [(f, d) for f, d in arquivos if isinstance(d, dict) and any(k in d for k in chaves)]
+    if not any(d.get("passives") or d.get("skills") for _, d in arquivos):
+        raise ValueError("Esse arquivo não é uma build do planejador do jogo.")
     ids = ARV.ids_texto()
     if not ids:
         raise RuntimeError("Não consegui baixar a lista de nós da árvore 1.0. Confira a internet e tente de novo.")
     nomes = [(d.get("name") or os.path.splitext(os.path.basename(f))[0]).strip() for f, d in arquivos]
-    etapas = _etapas(nomes)
+    # "1-30", "65+" -> "Nível 1-30", "Nível 65+" (o app acha a etapa do personagem pelo nível)
+    etapas = [("Nível " + e) if re.fullmatch(r"\d+\s*(?:[-–]\s*\d+|\+)", e) else e for e in _etapas(nomes)]
     arvores, gemas, faltaram = [], [], set()
     for (f, d), etapa in zip(arquivos, etapas):
+        if not d.get("passives") and not d.get("skills"):
+            continue        # arquivo só de itens ("End Game Items"): os itens entram abaixo
         nos = []
         for ps in d.get("passives") or []:
             sid = ids.get(ps.get("id") if isinstance(ps, dict) else str(ps))
@@ -285,7 +289,8 @@ def importar_build_jogo(caminho):
         if grupos:
             gemas.append({"etapa": etapa, "grupos": grupos})
     itens = []
-    for sl in arquivos[-1][1].get("inventory_slots") or []:
+    com_itens = [d for _, d in arquivos if d.get("inventory_slots")]
+    for sl in (com_itens[-1].get("inventory_slots") if com_itens else []):
         linhas = [re.sub(r"^\d+\.\s*", "", l).strip() for l in (sl.get("additional_text") or "").splitlines() if l.strip()]
         unico = sl.get("unique_name") or ""
         titulo = unico or (linhas[0] if linhas else "")
@@ -352,9 +357,38 @@ def salvar(build):
     return build
 
 
+# nome de habilidade com ícone que o site solta numa linha própria ao copiar:
+# "You cast\n\nPounce\n to move..." -> "You cast Pounce to move..."
+R_NOME_SOLTO = re.compile(r"(?<=\S)[ \t]+\n(?:[ \t]*\n)*[ \t]*([^\n]{1,40}?)[ \t]*\n(?:[ \t]*\n)*([ \t]*)(?=[ \t]|[,.;:!?)'’]|[a-zà-ú])")
+# o site começa com espaço a linha que continua depois do nome: "Rend\n (support gems only)" -> "Rend (support gems only)"
+R_CONTINUA = re.compile(r"(?<=\S)\n[ \t]+(?=[(\[a-zà-ú,.;:])")
+
+
+def limpar_notas_coladas(texto):
+    """Junta de volta os nomes de habilidade/item que viram linhas soltas quando se copia o guia do site."""
+    texto = (texto or "").replace("\r\n", "\n").replace("\r", "\n").replace("\u00a0", " ")
+
+    def junta(m):
+        espaco = m.group(2)
+        resto = m.string[m.end():m.end() + 1]
+        sep = "" if resto in ",.;:!?)'’" else " "
+        return " " + m.group(1).strip() + (sep if not espaco else " ")
+    for _ in range(3):      # nomes seguidos ("with\n\nShred\n and\n\nLunar Assault\n works")
+        novo = R_NOME_SOLTO.sub(junta, texto)
+        if novo == texto:
+            break
+        texto = novo
+    texto = R_CONTINUA.sub(" ", texto)
+    texto = re.sub(r"[ \t]+\n", "\n", texto)
+    texto = re.sub(r"\n{3,}", "\n\n", texto)
+    texto = re.sub(r"(?m)^[ \t]+(?=\S)", "", texto)
+    texto = re.sub(r"[ \t]{2,}", " ", texto)
+    return texto.strip()
+
+
 def definir_notas(build, texto):
     """Notas do autor coladas pelo usuário (guias cujo código não traz o texto, como os do Mobalytics)."""
-    texto = (texto or "").strip()[:MAX_NOTAS_COLADAS]
+    texto = limpar_notas_coladas(texto)[:MAX_NOTAS_COLADAS]
     if texto:
         build["notas_autor"] = texto
     else:
