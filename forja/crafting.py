@@ -403,6 +403,59 @@ class Simulador:
         it.mods.append({"id": mid, "tipo": tipo, "vals": rolar(self.dados.mods[mid])})
         return True
 
+    # ---------- deixar igual ao item do jogo ----------
+    def faixa(self, i, j):
+        """(mínimo, máximo, inteiro?) do valor j do modificador i."""
+        a, b = (float(x) for x in R_FAIXA.findall(self.dados.mods[self.item.mods[i]["id"]]["texto"])[j])
+        return min(a, b), max(a, b), a.is_integer() and b.is_integer()
+
+    def ajustar(self, i, j, passo=0, valor=None):
+        """Muda o valor rolado (um passo para cima/baixo, ou um valor exato), sem sair da faixa do tier."""
+        a, b, inteiro = self.faixa(i, j)
+        vals = self.item.mods[i]["vals"]
+        v = vals[j] if valor is None else float(valor)
+        v += passo * (1 if inteiro else 0.1)
+        v = min(b, max(a, v))
+        vals[j] = int(round(v)) if inteiro else round(v, 1)
+
+    def trocar_tier(self, i, melhor):
+        """Passa o modificador i para o tier vizinho (melhor=True: T menor). Devolve '' ou o motivo de não dar."""
+        m = self.item.mods[i]
+        base = self.dados.bases[self.item.base]
+        for lst in self.dados.tiers(base, m["tipo"]).values():
+            ids = [x[0] for x in lst]
+            if m["id"] not in ids:
+                continue
+            k = ids.index(m["id"]) + (1 if melhor else -1)
+            if not 0 <= k < len(lst):
+                return "Já é o melhor tier." if melhor else "Já é o tier mais baixo."
+            mid, nivel_req, _t = lst[k]
+            if nivel_req > self.item.ilvl:
+                return f"Esse tier precisa de item nível {nivel_req}."
+            self.historico.append((self.item.copia(), dict(self.gastos)))
+            antigos = [self.faixa(i, j) for j in range(len(m["vals"]))]
+            m["id"] = mid
+            novos = rolar(self.dados.mods[mid])
+            for j in range(min(len(novos), len(antigos))):     # mesma posição relativa dentro da faixa
+                a0, b0, _ = antigos[j]
+                pos = (m["vals"][j] - a0) / (b0 - a0) if b0 > a0 else 0.5
+                a1, b1, inteiro = self.faixa(i, j)
+                v = a1 + pos * (b1 - a1)
+                novos[j] = int(round(v)) if inteiro else round(v, 1)
+            m["vals"] = novos
+            return ""
+        return "Não achei os outros tiers desse modificador."
+
+    def tirar(self, i):
+        self.historico.append((self.item.copia(), dict(self.gastos)))
+        self.item.mods.pop(i)
+
+    def copiar_do_jogo(self, mods, raridade):
+        """mods: [(id, tipo, vals)] já achados com achar_mod. Substitui os modificadores do item."""
+        self.historico.append((self.item.copia(), dict(self.gastos)))
+        self.item.raridade = raridade if raridade in LIMITE else ("raro" if len(mods) > 2 else "magico")
+        self.item.mods = [{"id": mid, "tipo": tipo, "vals": list(vals)} for mid, tipo, vals in mods]
+
     def desfazer(self):
         if self.historico:
             self.item, self.gastos = self.historico.pop()
@@ -501,3 +554,80 @@ def onde_vender(preco, gasto, taxa_div=None):
         frase += (" Já cobre o gasto: vender agora dá lucro." if preco >= gasto else
                   f" Ainda não cobre o gasto (~{_fmt(gasto)}).")
     return frase
+
+
+R_VALOR_FAIXA = re.compile(r"(-?\d+(?:\.\d+)?)\((-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)\)")
+
+
+def achar_mod(dados, base, tipo, tier, textos):
+    """Acha o modificador dos dados pela cópia avançada do jogo: tipo, tier e as faixas "(20-29)" (vale em
+    qualquer idioma). textos: as linhas do modificador como no item. Devolve (id, valores) ou None."""
+    pares = [m for t in textos for m in R_VALOR_FAIXA.findall(t)]
+    if not pares:
+        return None
+    faixas = [(float(a), float(b)) for _v, a, b in pares]
+    vals = [float(v) for v, _a, _b in pares]
+    achados = []
+    for lst in dados.tiers(base, tipo).values():
+        for mid, _n, t in lst:
+            fx = [(float(a), float(b)) for a, b in R_FAIXA.findall(dados.mods[mid]["texto"])]
+            if sorted(fx) == sorted(faixas):
+                achados.append((t != tier, mid, fx))
+    if not achados:
+        return None
+    achados.sort(key=lambda x: x[0])
+    _x, mid, fx = achados[0]
+    # põe os valores na ordem das faixas do texto dos dados
+    sobra = list(zip(faixas, vals))
+    ordem = []
+    for f in fx:
+        for k, (ff, v) in enumerate(sobra):
+            if ff == f:
+                ordem.append(int(v) if float(v).is_integer() else v)
+                sobra.pop(k)
+                break
+    return mid, ordem
+
+
+# categoria do site de trade -> classes dos dados de crafting
+CLASSE_DA_CATEGORIA = {
+    "armour.helmet": ["Helmets"], "armour.chest": ["Body Armours"], "armour.gloves": ["Gloves"],
+    "armour.boots": ["Boots"], "accessory.belt": ["Belts"], "accessory.amulet": ["Amulets"], "accessory.ring": ["Rings"],
+    "armour.shield": ["Shields", "Tower Shields", "Crest Shields", "Targes"], "armour.buckler": ["Bucklers"],
+    "armour.focus": ["Foci"], "armour.quiver": ["Quivers"], "weapon.bow": ["Bows"], "weapon.crossbow": ["Crossbows"],
+    "weapon.warstaff": ["Quarterstaves"], "weapon.spear": ["Spears"], "weapon.wand": ["Wands"], "weapon.staff": ["Staves"],
+    "weapon.sceptre": ["Sceptres"], "weapon.onemace": ["One Hand Maces"], "weapon.twomace": ["Two Hand Maces"],
+    "weapon.onesword": ["One Hand Swords"], "weapon.twosword": ["Two Hand Swords"], "weapon.oneaxe": ["One Hand Axes"],
+    "weapon.twoaxe": ["Two Hand Axes"], "weapon.dagger": ["Daggers"], "weapon.claw": ["Claws"], "weapon.flail": ["Flails"],
+    "weapon.talisman": ["Talismans"], "weapon.trap": ["Traps"], "jewel": ["Jewels"], "flask.life": ["Life Flasks"],
+    "flask.mana": ["Mana Flasks"], "flask.charm": ["Charms"],
+}
+R_DEFESA = {
+    "armour": re.compile(r"^(?:Armour|Armadura)\s*:", re.I | re.M),
+    "evasion": re.compile(r"^(?:Evasion Rating|Evasão|Índice de Evasão)\s*:", re.I | re.M),
+    "energy_shield": re.compile(r"^(?:Energy Shield|Escudo de Energia)\s*:", re.I | re.M),
+}
+
+
+def achar_base(dados, nome_en, categoria, texto, ilvl, grupos_mods, preferida=None):
+    """Base dos dados de crafting para um item copiado do jogo. Pelo nome (inglês) quando dá; senão pelo tipo de
+    item, pelas defesas que ele mostra e pelos modificadores que a base aceita. grupos_mods: [(tipo, tier, textos)]."""
+    if nome_en:
+        for bid, b in dados.bases.items():
+            if b["nome"] == nome_en:
+                return bid
+    classes = CLASSE_DA_CATEGORIA.get(categoria or "", [])
+    if not classes:
+        return None
+    defesas = {k for k, rx in R_DEFESA.items() if rx.search(texto or "")}
+    melhor, nota_melhor = None, None
+    for bid, b in dados.bases.items():
+        if b["classe"] not in classes:
+            continue
+        acha = sum(1 for tipo, tier, textos in grupos_mods if achar_mod(dados, b, tipo, tier, textos))
+        nota = (acha, set((b.get("def") or {}).keys()) == defesas, bid == preferida,
+                b["nivel"] <= (ilvl or 100), not b["nome"].startswith(("Runeforged", "Runemastered")),
+                b["nivel"] if b["nivel"] <= (ilvl or 100) else -b["nivel"])
+        if nota_melhor is None or nota > nota_melhor:
+            melhor, nota_melhor = bid, nota
+    return melhor

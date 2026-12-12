@@ -3,8 +3,8 @@ O que a build seguida pede para aquele espaço aparece destacado."""
 import re
 
 from PySide6.QtCore import QRect, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QFont
-from PySide6.QtWidgets import (QLabel, QComboBox, QGridLayout, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem,
+from PySide6.QtGui import QColor, QFont, QGuiApplication
+from PySide6.QtWidgets import (QLabel, QComboBox, QGridLayout, QHBoxLayout, QInputDialog, QLineEdit, QListWidget, QListWidgetItem,
                                QPushButton, QSpinBox, QStyledItemDelegate, QStyleOptionViewItem, QTabWidget, QTextBrowser, QTreeWidget, QTreeWidgetItem,
                                QVBoxLayout, QWidget)
 
@@ -101,6 +101,11 @@ class AbaCrafting(QWidget):
         self.sp_nivel.valueChanged.connect(self._mudou_nivel)
         h.addWidget(self.sp_nivel)
         v.addLayout(h)
+        self.bt_colar = QPushButton("Colar item do jogo")
+        self.bt_colar.setToolTip("Deixa o item igual ao seu: no jogo, passe o mouse no item, aperte Ctrl+Alt+C\n"
+                                 "e clique aqui. Vêm o tipo, o nível, os tiers e os valores exatos.")
+        self.bt_colar.clicked.connect(self._colar_jogo)
+        v.addWidget(self.bt_colar)
         self.lb_build = tema.Rotulo("", tema.BEGE, 10, versalete=False)
         self.lb_build.setWordWrap(True)
         self.lb_build.setTextFormat(Qt.RichText)
@@ -116,6 +121,9 @@ class AbaCrafting(QWidget):
         vm.addWidget(self.cab)
         self.card = QTextBrowser()
         self.card.setMinimumHeight(64)
+        self.card.setOpenLinks(False)
+        self.card.anchorClicked.connect(self._link_card)
+        self.card.document().setDefaultStyleSheet(f"a {{ color:{tema.OURO}; text-decoration:none; }}")
         vm.addWidget(self.card, 1)
         hv = QHBoxLayout()
         hv.addWidget(tema.Rotulo("Versão", tema.BEGE, 10, versalete=False))
@@ -200,7 +208,8 @@ class AbaCrafting(QWidget):
             self.abas.addTab(t, nome)
         vd.addWidget(self.abas, 1)
         self.lb_nota = tema.Rotulo(
-            "Clique duplo num tier para colocá-lo à mão (planejar o item). Chances estimadas: o jogo não publica os "
+            "Clique duplo num tier para colocá-lo à mão (planejar o item). No item: − e + acertam os valores (clique "
+            "no número para digitar), e melhor/pior troca o tier, para deixar igual ao do jogo. Chances estimadas: o jogo não publica os "
             "pesos reais, então cada tipo de modificador conta igual.", tema.APAGADO, 9, versalete=False)
         self.lb_nota.setWordWrap(True)
         vd.addWidget(self.lb_nota)
@@ -507,15 +516,17 @@ class AbaCrafting(QWidget):
         if it.mods:
             linhas.append("<hr>")
             for tipo in ("prefix", "suffix"):
-                for m in [x for x in it.mods if x["tipo"] == tipo]:
+                for i, m in [(i, x) for i, x in enumerate(it.mods) if x["tipo"] == tipo]:
                     md = self.dados.mods[m["id"]]
                     tier = self._tier_de(base, m["id"], tipo)
                     quer = self._quer(md["texto"], grupos)
                     cor = tema.VERDE if quer else tema.AZUL_MOD
                     marca = f"<span style='color:{tema.OURO}'>&#9733; </span>" if quer else ""
                     etiqueta = (f"<span style='color:{tema.APAGADO};font-size:9pt'>"
-                                f"{'Prefixo' if tipo == 'prefix' else 'Sufixo'} · T{tier} · {_h(md['nome'])}</span><br>")
-                    txt = _h(self._pt_rolado(md, m["vals"])).replace("\n", "<br>")
+                                f"{'Prefixo' if tipo == 'prefix' else 'Sufixo'} · T{tier} "
+                                f"(<a href='t:{i}:1'>melhor</a> · <a href='t:{i}:0'>pior</a>) · {_h(md['nome'])} · "
+                                f"<a href='x:{i}'>tirar</a></span><br>")
+                    txt = self._html_rolado(md, m["vals"], i)
                     linhas.append(f"<div style='text-align:center;margin-bottom:6px'>{etiqueta}{marca}"
                                   f"<span style='color:{cor}'>{txt}</span></div>")
         livres = it.espacos_livres()
@@ -523,6 +534,116 @@ class AbaCrafting(QWidget):
             linhas.append(f"<div style='text-align:center;color:{tema.APAGADO};font-size:9pt'>Espaços livres: "
                           f"{livres['prefix']} prefixo(s), {livres['suffix']} sufixo(s)</div>")
         return f"<div style='{css}'>" + "".join(linhas) + "</div>"
+
+    def _html_rolado(self, md, vals, i):
+        """Texto do modificador com − e + em volta de cada valor (e o número clicável para digitar)."""
+        texto = self._pt(md["texto"])
+        cont = iter(range(len(vals)))
+        marcado = C.R_FAIXA.sub(lambda _m: f"\x01{next(cont, 0)}\x01", texto)
+        caixa = f"background-color:{tema.BORDA};color:{tema.OURO_CLARO};"
+        def ctrl(mm):
+            j = int(mm.group(1))
+            v = vals[j] if j < len(vals) else "?"
+            return (f" <a href='v:{i}:{j}:-1' style='{caixa}'>&nbsp;&minus;&nbsp;</a>&nbsp;"
+                    f"<a href='e:{i}:{j}' style='color:{tema.BRANCO}'><b>{v}</b></a>"
+                    f"&nbsp;<a href='v:{i}:{j}:1' style='{caixa}'>&nbsp;+&nbsp;</a> ")
+        return re.sub("\x01(\\d+)\x01", ctrl, _h(marcado)).replace("\n", "<br>")
+
+    def _link_card(self, url):
+        if not self.sim:
+            return
+        partes = url.toString().split(":")
+        try:
+            acao, i = partes[0], int(partes[1])
+            if i >= len(self.sim.item.mods):
+                return
+            if acao == "v":
+                self.sim.ajustar(i, int(partes[2]), passo=int(partes[3]))
+            elif acao == "e":
+                j = int(partes[2])
+                a, b, inteiro = self.sim.faixa(i, j)
+                atual = self.sim.item.mods[i]["vals"][j]
+                if inteiro:
+                    v, ok = QInputDialog.getInt(self, "Valor do modificador", f"Valor no seu item ({a:g} a {b:g}):",
+                                                int(atual), int(a), int(b))
+                else:
+                    v, ok = QInputDialog.getDouble(self, "Valor do modificador", f"Valor no seu item ({a:g} a {b:g}):",
+                                                   float(atual), a, b, 1)
+                if not ok:
+                    return
+                self.sim.ajustar(i, j, valor=v)
+            elif acao == "t":
+                msg = self.sim.trocar_tier(i, partes[2] == "1")
+                if msg:
+                    self.lb_gastos.setText(msg)
+                    return
+            elif acao == "x":
+                self.sim.tirar(i)
+        except (IndexError, ValueError):
+            return
+        self._render()
+
+    def _colar_jogo(self):
+        from .itemparser import ler
+        if not self.dados:
+            return
+        item = ler(QGuiApplication.clipboard().text() or "")
+        if not item:
+            self.lb_gastos.setText("A área de transferência não tem um item. No jogo, passe o mouse no item e aperte Ctrl+Alt+C.")
+            return
+        if item.raridade not in ("magico", "raro", "normal"):
+            self.lb_gastos.setText("Só dá para copiar itens normais, mágicos ou raros.")
+            return
+        # junta as linhas de cada modificador (os híbridos têm 2 linhas com o mesmo cabeçalho)
+        grupos = []
+        for m in item.mods:
+            if m.tipo != "explicit" or m.afixo not in ("prefixo", "sufixo"):
+                continue
+            chave = (m.afixo, m.nome, m.tier)
+            if grupos and grupos[-1][0] == chave:
+                grupos[-1][1].append(m.texto)
+            else:
+                grupos.append((chave, [m.texto]))
+        if any(m.tipo == "explicit" for m in item.mods) and not grupos:
+            self.lb_gastos.setText("Use Ctrl+Alt+C (cópia avançada) no jogo: o Ctrl+C simples não traz os tiers.")
+            return
+        g_mods = [("prefix" if a == "prefixo" else "suffix", t, tx) for (a, _n, t), tx in grupos]
+        atual = self.lista.currentItem().data(Qt.UserRole) if self.lista.currentItem() else None
+        bid = C.achar_base(self.dados, item.base if item.idioma == "en" else None, item.categoria, item.texto,
+                           item.ilvl, g_mods, preferida=atual)
+        if not bid:
+            self.lb_gastos.setText(f"Não achei a base “{item.base}” nos dados de crafting.")
+            return
+        base = self.dados.bases[bid]
+        mods, faltou = [], []
+        for (afixo, nome, tier), textos in grupos:
+            tipo = "prefix" if afixo == "prefixo" else "suffix"
+            r = C.achar_mod(self.dados, base, tipo, tier, textos)
+            if r:
+                mods.append((r[0], tipo, r[1]))
+            else:
+                faltou.append(nome or textos[0])
+        # mostra a base certa na lista
+        self.cb_classe.blockSignals(True)
+        self.cb_classe.setCurrentIndex(max(0, self.cb_classe.findData(base["classe"])))
+        self.cb_classe.blockSignals(False)
+        self.ed_busca.blockSignals(True)
+        self.ed_busca.clear()
+        self.ed_busca.blockSignals(False)
+        if item.ilvl:
+            self.sp_nivel.blockSignals(True)
+            self.sp_nivel.setValue(item.ilvl)
+            self.sp_nivel.blockSignals(False)
+        self._listar_bases(selecionar=bid)
+        self.sim.copiar_do_jogo(mods, item.raridade)
+        self._render()
+        if faltou:
+            self.lb_gastos.setText("Copiado, menos: " + ", ".join(faltou) + " (não achei nos dados de crafting).")
+        else:
+            self.lb_gastos.setText(f"Copiado do jogo: {len(mods)} modificador(es) com os valores exatos.")
+        if item.idioma != "en":
+            self.lb_gastos.setText(self.lb_gastos.text() + f" Base: {base['nome']}. Se no jogo for outra, escolha a "
+                                   "certa na lista e clique em Colar de novo.")
 
     def _tier_de(self, base, mid, tipo):
         for lst in self.dados.tiers(base, tipo).values():

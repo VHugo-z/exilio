@@ -2,6 +2,7 @@
 import ctypes
 import html
 import re
+import time
 import webbrowser
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QThread, QTimer, Signal
@@ -160,6 +161,7 @@ class LinhaMod(QWidget):
 class Overlay(QWidget):
     salvar_equip = Signal(str, str)
     avaliado = Signal(object, object)
+    esperando = Signal(float)
 
     def __init__(self, app_ctx):
         super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
@@ -173,6 +175,11 @@ class Overlay(QWidget):
         self.ia = None
         self.jogo_hwnd = None
         self.fixado = False
+        self._buscando = False
+        self._fim_espera = 0
+        self._t_espera = QTimer(self, interval=500, timeout=self._contar_espera)
+        self.esperando.connect(self._comecar_espera)
+        self.ctx.trade.lim.ouvintes.append(lambda seg: self._buscando and self.esperando.emit(seg))
         self._arrasto = None
         self.geracao = 0
         self.cmp_a = None         # item guardado para comparar com o próximo Ctrl+D
@@ -403,6 +410,7 @@ class Overlay(QWidget):
             l.aplicar()
         self.bt_buscar.setEnabled(False)
         self.lb_preco.setText("Buscando…")
+        self._buscando = True
         self.lb_veredito.setText("")
         self.lb_porque.setText("")
         item, filtros, status = self.item, self.filtros, self.cb_status.currentData()
@@ -412,7 +420,24 @@ class Overlay(QWidget):
         self.tarefa.falha.connect(lambda m: g == self.geracao and self._erro(m))
         self.tarefa.start()
 
+    def _comecar_espera(self, seg):
+        self._fim_espera = time.time() + seg
+        self._contar_espera()
+        self._t_espera.start()
+
+    def _contar_espera(self):
+        falta = self._fim_espera - time.time()
+        if falta <= 0 or not self._buscando:
+            self._t_espera.stop()
+            if self._buscando:
+                self.lb_preco.setText("Buscando…")
+                self.lb_info.setText("")
+            return
+        self.lb_preco.setText(f"Na fila: {falta:.0f} s")
+        self.lb_info.setText("O site de trade deixa poucas buscas por minuto; a sua sai assim que liberar.")
+
     def _resultado(self, r):
+        self._buscando = False
         self.res = r
         self.bt_buscar.setEnabled(True)
         tit, cor, porque = veredito(r)
@@ -444,6 +469,7 @@ class Overlay(QWidget):
         self.avaliado.emit(self.item, r)
 
     def _erro(self, msg):
+        self._buscando = False
         self.bt_buscar.setEnabled(True)
         self.lb_preco.setText("Erro")
         self.lb_info.setText(msg)

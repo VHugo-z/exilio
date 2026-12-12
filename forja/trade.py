@@ -33,6 +33,7 @@ class _Limitador:
         self.hist = {}        # tipo -> [timestamps]
         self.bloqueado = {}   # tipo -> horário em que libera
         self.trava = threading.Lock()
+        self.ouvintes = []    # funções chamadas com os segundos de espera (para a tela mostrar a contagem)
 
     def antes(self, tipo):
         with self.trava:
@@ -49,6 +50,11 @@ class _Limitador:
             if espera > 25:
                 raise LimiteAtingido(int(espera) + 1)
         if espera > 0:
+            for f in list(self.ouvintes):
+                try:
+                    f(espera)
+                except Exception:
+                    pass
             time.sleep(espera)
         with self.trava:
             self.hist.setdefault(tipo, []).append(time.time())
