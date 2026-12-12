@@ -5,7 +5,7 @@ import webbrowser
 
 from PySide6.QtCore import QPointF, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
+from PySide6.QtWidgets import (QComboBox, QDialog, QHBoxLayout, QPlainTextEdit, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
                                QProgressBar, QPushButton, QTextBrowser, QVBoxLayout, QWidget)
 
 from . import builds as B
@@ -70,7 +70,8 @@ class AbaBuilds(QWidget):
         self.bt_imp.setObjectName("principal")
         self.bt_imp.clicked.connect(self.importar)
         v.addWidget(self.bt_imp)
-        dica = tema.Rotulo("Maxroll: pontos e gemas por ato. Path of Building: árvore final, gemas e itens.",
+        dica = tema.Rotulo("Maxroll: pontos e gemas por ato. Path of Building: árvore final, gemas e itens. "
+                           "Mobalytics: no guia, clique em Copy Code e cole o código aqui.",
                            tema.APAGADO, 9.5, versalete=False)
         dica.setWordWrap(True)
         v.addWidget(dica)
@@ -254,6 +255,17 @@ class AbaBuilds(QWidget):
             barra = self.txt.verticalScrollBar().value()
             self._render()
             self.txt.verticalScrollBar().setValue(barra)
+            return
+        if u == "notas:colar":
+            self._colar_notas()
+            return
+        if u == "notas:apagar":
+            b = self._atual()
+            if b and QMessageBox.question(self, "Notas do autor", "Apagar as notas que você colou nesta build?") \
+                    == QMessageBox.StandardButton.Yes:
+                B.definir_notas(b, "")
+                self.ctx.esquecer_build_cache()
+                self._render()
             return
         if u.startswith("importar:"):
             g = next((g for g in (self.ctx.catalogo or {}).get("guias", []) if g["slug"] == u[len("importar:"):]), None)
@@ -452,7 +464,8 @@ class AbaBuilds(QWidget):
                   for k in chaves if k in p["stats"]]
             if ls:
                 partes.append("<h3>Metas da build (Path of Building)</h3><table>" + "".join(ls) + "</table>")
-        notas = (p.get("notas") or b.get("notas") or "")[:4000]
+        coladas = b.get("notas_autor") or ""
+        notas = coladas or (p.get("notas") or b.get("notas") or "")[:4000]
         if b.get("fonte") == "Maxroll" and b.get("notas_v", 1) < 2 and b["id"] not in self._renovadas:
             self._renovadas.add(b["id"])
             t = Tarefa(lambda: B.renovar_notas(b), self)
@@ -463,7 +476,54 @@ class AbaBuilds(QWidget):
             notas = ""
         if notas:
             partes.append(self._html_notas(notas))
+            if coladas:
+                partes.append(f"<p style='color:{tema.APAGADO}; font-size:9pt'>Notas coladas por você · "
+                              "<a href='notas:colar'>trocar</a> · <a href='notas:apagar'>apagar</a></p>")
+        elif b.get("fonte") != "Maxroll":
+            partes.append("<h3>Notas do autor</h3>"
+                          f"<p style='color:{tema.APAGADO}'>O código desta build não traz o texto do guia. "
+                          "Abra o guia no site, selecione o texto (Ctrl+A pega a página toda), copie e "
+                          "<a href='notas:colar'>cole as notas do autor aqui</a>. Elas aparecem nesta parte "
+                          "e são traduzidas como as do Maxroll.</p>")
         self.txt.setHtml("".join(partes))
+
+    # ---------- notas do autor coladas pelo usuário ----------
+    def _colar_notas(self):
+        b = self._atual()
+        if not b:
+            return
+        d = QDialog(self)
+        d.setWindowTitle("Notas do autor")
+        d.setMinimumSize(620, 460)
+        d.setStyleSheet(f"QDialog {{ background: {tema.FUNDO}; background-image: url(\"{tema.TEX.get('pedra', '')}\"); }}")
+        v = QVBoxLayout(d)
+        v.addWidget(tema.Secao("Notas do autor"))
+        dica = tema.Rotulo("Cole o texto do guia (no site: selecione o texto, Ctrl+C, e aqui Ctrl+V). "
+                           f"Até {B.MAX_NOTAS_COLADAS // 1000} mil caracteres; o resto é cortado.",
+                           tema.APAGADO, 9.5, versalete=False)
+        dica.setWordWrap(True)
+        v.addWidget(dica)
+        ed = QPlainTextEdit(b.get("notas_autor", ""))
+        ed.setPlaceholderText("Cole aqui o texto do guia…")
+        v.addWidget(ed, 1)
+        h = QHBoxLayout()
+        h.addStretch()
+        bc = QPushButton("Cancelar")
+        bc.clicked.connect(d.reject)
+        bs = QPushButton("Salvar")
+        bs.setObjectName("principal")
+        bs.clicked.connect(d.accept)
+        h.addWidget(bc)
+        h.addWidget(bs)
+        v.addLayout(h)
+        tema.aplicar_versalete(d)
+        self._dlg_notas = d
+        if d.exec() != QDialog.DialogCode.Accepted:
+            return
+        B.definir_notas(b, ed.toPlainText())
+        self.ctx.esquecer_build_cache()
+        self._ver_original = False
+        self._render()
 
     # ---------- notas do autor, traduzidas ----------
     def _html_notas(self, notas):

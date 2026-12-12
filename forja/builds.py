@@ -27,6 +27,8 @@ SITES_POB = [
     (r"pastebin\.com/(\w+)", "https://pastebin.com/raw/{}"),
 ]
 R_MAXROLL = re.compile(r"maxroll\.gg/poe2/planner/([\w-]+)")
+R_MOBALYTICS = re.compile(r"mobalytics\.gg/", re.I)
+MAX_NOTAS_COLADAS = 15000
 
 SLOT_PT = {"Weapon": "Arma principal", "Weapon 1": "Arma principal", "Offhand": "Arma secundária / Escudo",
            "Weapon 2": "Arma secundária / Escudo", "Weapon2": "Arma (troca)", "Weapon 1 Swap": "Arma (troca)",
@@ -227,6 +229,13 @@ def importar(texto):
             corpo = r.text.strip()
             xml = corpo if corpo.startswith("<") else decodificar_pob(corpo)
             return importar_pob_xml(xml, texto)
+    if R_MOBALYTICS.search(texto):
+        raise ValueError("O Mobalytics não deixa o app abrir a página da build. Para importar:\n\n"
+                         "1. No guia do Mobalytics, desça até \"Build Planner Export\" (logo abaixo do vídeo).\n"
+                         "2. Em \"Path of Building Code\", clique em Copy Code.\n"
+                         "3. Cole o código aqui e clique em Importar.\n\n"
+                         "O código traz árvore, gemas e itens de cada etapa. O texto do guia não vem junto: "
+                         "depois de importar, use \"colar as notas do autor\" na build.")
     if texto.startswith("<"):
         return importar_pob_xml(texto)
     if re.fullmatch(r"[\w+/=\-\s]{40,}", texto):
@@ -239,6 +248,17 @@ def salvar(build):
     GDB.ajustar(build)
     build.setdefault("id", hashlib.md5((build.get("url") or json.dumps(build)[:2000]).encode()).hexdigest()[:10])
     build["importado"] = time.strftime("%d/%m/%Y %H:%M")
+    gravar_json(os.path.join(PASTA_BUILDS, build["id"] + ".json"), build)
+    return build
+
+
+def definir_notas(build, texto):
+    """Notas do autor coladas pelo usuário (guias cujo código não traz o texto, como os do Mobalytics)."""
+    texto = (texto or "").strip()[:MAX_NOTAS_COLADAS]
+    if texto:
+        build["notas_autor"] = texto
+    else:
+        build.pop("notas_autor", None)
     gravar_json(os.path.join(PASTA_BUILDS, build["id"] + ".json"), build)
     return build
 
