@@ -6,6 +6,7 @@ import os
 import re
 import time
 import xml.etree.ElementTree as ET
+import zipfile
 import zlib
 
 import requests
@@ -216,9 +217,105 @@ def importar_pob_xml(xml_txt, url=""):
             "ascensao": asc, "perfis": [perfil], "notas": ""}
 
 
+# ====================================================================== planejador do jogo (.build)
+SLOT_JOGO = {"Weapon1": "Arma principal", "Offhand1": "Arma secundária / Escudo", "Weapon2": "Arma (troca)",
+             "Offhand2": "Secundária (troca)", "Helm1": "Elmo", "BodyArmour1": "Peito", "Gloves1": "Luvas",
+             "Boots1": "Botas", "Belt1": "Cinto", "Amulet1": "Amuleto", "Ring1": "Anel esquerdo",
+             "Ring2": "Anel direito", "Flask1": "Frasco", "Charm1": "Charm"}
+
+
+def _ler_builds_jogo(caminho):
+    """[(nome do arquivo, dados)] de um .build ou de um .zip com vários (como o "Download Build File" do Mobalytics)."""
+    if zipfile.is_zipfile(caminho):
+        saida = []
+        with zipfile.ZipFile(caminho) as z:
+            for info in z.infolist():
+                if info.filename.lower().endswith(".build") and info.file_size < 5_000_000:
+                    saida.append((info.filename, json.loads(z.read(info).decode("utf-8-sig"))))
+        if not saida:
+            raise ValueError("Esse .zip não tem nenhum arquivo .build dentro.")
+        return saida
+    with open(caminho, encoding="utf-8-sig") as f:
+        return [(os.path.basename(caminho), json.load(f))]
+
+
+def _etapas(nomes):
+    """'Act 1 - [1.0] SPARK COMET…', 'Endgame - CoA Comet - [1.0] SPARK…' -> 'Act 1', 'Endgame - CoA Comet'.
+    O jogo corta o nome do arquivo em ~40 letras, então o título do guia vem cortado e diferente em cada um."""
+    if len(nomes) < 2:
+        return nomes
+    for m in re.finditer(r" [-–] ", nomes[0]):
+        guia = nomes[0][m.end():m.end() + 10]
+        if len(guia) >= 5 and all((" - " + guia) in n or (" – " + guia) in n for n in nomes):
+            return [re.split(r" [-–] " + re.escape(guia), n, 1)[0].strip() or n for n in nomes]
+    return nomes
+
+
+def importar_build_jogo(caminho):
+    """Arquivo do planejador de builds do jogo (1.0): árvore, gemas e itens de cada etapa."""
+    from . import arvore as ARV
+    arquivos = _ler_builds_jogo(caminho)
+    for _, d in arquivos:
+        if not isinstance(d, dict) or not ("passives" in d or "skills" in d):
+            raise ValueError("Esse arquivo não é uma build do planejador do jogo.")
+    ids = ARV.ids_texto()
+    if not ids:
+        raise RuntimeError("Não consegui baixar a lista de nós da árvore 1.0. Confira a internet e tente de novo.")
+    nomes = [(d.get("name") or os.path.splitext(os.path.basename(f))[0]).strip() for f, d in arquivos]
+    etapas = _etapas(nomes)
+    arvores, gemas, faltaram = [], [], set()
+    for (f, d), etapa in zip(arquivos, etapas):
+        nos = []
+        for ps in d.get("passives") or []:
+            sid = ids.get(ps.get("id") if isinstance(ps, dict) else str(ps))
+            if sid:
+                nos.append(sid)
+            else:
+                faltaram.add(ps.get("id") if isinstance(ps, dict) else str(ps))
+        arvores.append({"nome": etapa, "acoes": [{"add": nos, "remove": []}], "ordenada": False})
+        grupos = []
+        for sk in d.get("skills") or []:
+            g = []
+            for x in [sk] + list(sk.get("support_skills") or []):
+                if x.get("id"):
+                    nome_g, tipo = _nome_gema(x["id"])
+                    g.append({"nome": nome_g, "tipo": tipo, "nivel": None, "meta": x["id"]})
+            if g:
+                grupos.append(g)
+        if grupos:
+            gemas.append({"etapa": etapa, "grupos": grupos})
+    itens = []
+    for sl in arquivos[-1][1].get("inventory_slots") or []:
+        linhas = [re.sub(r"^\d+\.\s*", "", l).strip() for l in (sl.get("additional_text") or "").splitlines() if l.strip()]
+        unico = sl.get("unique_name") or ""
+        titulo = unico or (linhas[0] if linhas else "")
+        if not titulo:
+            continue
+        rar = "unique" if unico else ("rare" if len(linhas) > 3 else "magic" if len(linhas) > 1 else "normal")
+        itens.append({"slot": SLOT_JOGO.get(sl.get("inventory_id"), sl.get("inventory_id", "")), "titulo": titulo,
+                      "raridade": rar, "texto": "\n".join([titulo] + linhas[1:] if not unico else [unico] + linhas)})
+    if faltaram:
+        log("build do jogo: nós sem id", len(faltaram), sorted(faltaram)[:10])
+    d0 = arquivos[0][1]
+    link = d0.get("link") or ""
+    if zipfile.is_zipfile(caminho):
+        titulo = os.path.splitext(os.path.basename(caminho))[0]
+    else:
+        titulo = nomes[0]
+    perfil = {"nome": "Build", "nivel": None, "arvores": arvores, "gemas": gemas, "itens": itens, "notas": "", "stats": {}}
+    fonte = "Mobalytics" if "mobalytics" in link.lower() else "Planejador do jogo"
+    autor = d0.get("author") or ""
+    return {"id": hashlib.md5((link + "|" + titulo).encode()).hexdigest()[:10],
+            "nome": titulo + (f" ({autor})" if autor and autor.lower() not in titulo.lower() else ""),
+            "fonte": fonte, "url": link, "asc_id": d0.get("ascendancy") or "", "classe": "", "ascensao": "",
+            "perfis": [perfil], "notas": "", "nos_faltando": len(faltaram)}
+
+
 # ====================================================================== entrada única
 def importar(texto):
-    texto = texto.strip()
+    texto = texto.strip().strip('"')
+    if os.path.isfile(texto) and texto.lower().endswith((".zip", ".build")):
+        return importar_build_jogo(texto)
     if (m := R_MAXROLL.search(texto)):
         return importar_maxroll(m.group(1))
     for rx, url in SITES_POB:
@@ -232,16 +329,19 @@ def importar(texto):
     if R_MOBALYTICS.search(texto):
         raise ValueError("O Mobalytics não deixa o app abrir a página da build. Para importar:\n\n"
                          "1. No guia do Mobalytics, desça até \"Build Planner Export\" (logo abaixo do vídeo).\n"
-                         "2. Em \"Path of Building Code\", clique em Copy Code.\n"
-                         "3. Cole o código aqui e clique em Importar.\n\n"
-                         "O código traz árvore, gemas e itens de cada etapa. O texto do guia não vem junto: "
+                         "2. Clique em Download Build File e salve o .zip.\n"
+                         "3. Aqui, clique em \"Abrir arquivo da build\" e escolha esse .zip.\n\n"
+                         "Se o guia tiver \"Path of Building Code\", também dá para clicar em Copy Code e colar "
+                         "o código aqui.\n\n"
+                         "Os dois trazem árvore, gemas e itens de cada etapa. O texto do guia não vem junto: "
                          "depois de importar, use \"colar as notas do autor\" na build.")
     if texto.startswith("<"):
         return importar_pob_xml(texto)
     if re.fullmatch(r"[\w+/=\-\s]{40,}", texto):
         return importar_pob_xml(decodificar_pob(re.sub(r"\s", "", texto)))
     raise ValueError("Não reconheci. Cole um link do planner do Maxroll, um link de PoB "
-                     "(pobb.in, pob.codes, poe.ninja, poe2db) ou o código do Path of Building.")
+                     "(pobb.in, pob.codes, poe.ninja, poe2db) ou o código do Path of Building, "
+                     "ou use \"Abrir arquivo da build\" para um .build ou .zip do planejador do jogo.")
 
 
 def salvar(build):

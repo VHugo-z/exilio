@@ -44,14 +44,16 @@ def baixar_variantes(forcar=False):
             atual = json.load(f)
     except (OSError, ValueError):
         atual = {}
-    if atual and not forcar and time.time() - atual.get("conferido", 0) < 12 * 3600:
+    if atual and atual.get("ids") and not forcar and time.time() - atual.get("conferido", 0) < 12 * 3600:
         return atual.get("nos", {})
     try:
         r = requests.get(POB_ARVORE.format(v="1_0"), headers=UA, timeout=60)
         r.raise_for_status()
         nos = _lua_para_json(r.text).get("nodes", {})
-        var = {}
+        var, ids = {}, {}
         for sid, n in nos.items():
+            if isinstance(n, dict) and n.get("stringId"):
+                ids[n["stringId"]] = str(n.get("skill") or sid)
             if not isinstance(n, dict) or not n.get("options"):
                 continue
             por_classe = {c: {"name": o.get("name", ""), "icon": o.get("icon", ""),
@@ -63,13 +65,30 @@ def baixar_variantes(forcar=False):
             raise ValueError(f"só {len(var)} nós com variação")
         os.makedirs(PASTA, exist_ok=True)
         with open(ARQ_VARIANTES + ".tmp", "w", encoding="utf-8") as f:
-            json.dump({"conferido": time.time(), "nos": var}, f, ensure_ascii=False)
+            json.dump({"conferido": time.time(), "nos": var, "ids": ids}, f, ensure_ascii=False)
         os.replace(ARQ_VARIANTES + ".tmp", ARQ_VARIANTES)
         log("arvore: variações por classe", len(var))
         return var
     except Exception as e:
         log("arvore: sem variações por classe", repr(e))
         return atual.get("nos", {})
+
+def ids_texto():
+    """Nome interno do nó ('spells18', usado nos arquivos .build do planejador do jogo) -> id numérico da árvore."""
+    try:
+        with open(ARQ_VARIANTES, encoding="utf-8") as f:
+            ids = json.load(f).get("ids") or {}
+    except (OSError, ValueError):
+        ids = {}
+    if not ids:
+        baixar_variantes(forcar=True)
+        try:
+            with open(ARQ_VARIANTES, encoding="utf-8") as f:
+                ids = json.load(f).get("ids") or {}
+        except (OSError, ValueError):
+            ids = {}
+    return ids
+
 
 # índice do jogo -> nome da classe (ordem de data.json["classes"])
 NOME_CLASSE_PT = {"Witch": "Bruxa", "Ranger": "Patrulheira", "Warrior": "Guerreiro", "Sorceress": "Feiticeira",

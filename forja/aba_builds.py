@@ -5,7 +5,7 @@ import webbrowser
 
 from PySide6.QtCore import QPointF, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import (QComboBox, QDialog, QHBoxLayout, QPlainTextEdit, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
+from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QHBoxLayout, QPlainTextEdit, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
                                QProgressBar, QPushButton, QTextBrowser, QVBoxLayout, QWidget)
 
 from . import builds as B
@@ -70,8 +70,13 @@ class AbaBuilds(QWidget):
         self.bt_imp.setObjectName("principal")
         self.bt_imp.clicked.connect(self.importar)
         v.addWidget(self.bt_imp)
+        self.bt_arq = QPushButton("Abrir arquivo da build")
+        self.bt_arq.setToolTip("Arquivo .build ou .zip do planejador de builds do jogo "
+                               "(no Mobalytics: Build Planner Export > Download Build File)")
+        self.bt_arq.clicked.connect(self.abrir_arquivo)
+        v.addWidget(self.bt_arq)
         dica = tema.Rotulo("Maxroll: pontos e gemas por ato. Path of Building: árvore final, gemas e itens. "
-                           "Mobalytics: no guia, clique em Copy Code e cole o código aqui.",
+                           "Mobalytics: no guia, clique em Download Build File e abra o .zip em \"Abrir arquivo da build\".",
                            tema.APAGADO, 9.5, versalete=False)
         dica.setWordWrap(True)
         v.addWidget(dica)
@@ -302,7 +307,20 @@ class AbaBuilds(QWidget):
         self._t.falha.connect(self._falhou)
         self._t.start()
 
+    def abrir_arquivo(self):
+        import os
+        pasta = os.path.join(os.path.expanduser("~"), "Downloads")
+        caminho, _ = QFileDialog.getOpenFileName(self, "Abrir arquivo da build", pasta if os.path.isdir(pasta) else "",
+                                                 "Build do jogo (*.zip *.build);;Todos os arquivos (*)")
+        if not caminho:
+            return
+        self.ed.setText(caminho)
+        self.importar()
+
     def _importou(self, b):
+        if b.get("nos_faltando"):
+            QMessageBox.information(self, "Importar build", f"{b['nos_faltando']} ponto(s) da árvore desse arquivo não "
+                                    "existem na árvore atual e ficaram de fora. O resto da build foi importado.")
         self.bt_imp.setEnabled(True)
         self.bt_imp.setText("Importar")
         self.ed.clear()
@@ -481,7 +499,7 @@ class AbaBuilds(QWidget):
                               "<a href='notas:colar'>trocar</a> · <a href='notas:apagar'>apagar</a></p>")
         elif b.get("fonte") != "Maxroll":
             partes.append("<h3>Notas do autor</h3>"
-                          f"<p style='color:{tema.APAGADO}'>O código desta build não traz o texto do guia. "
+                          f"<p style='color:{tema.APAGADO}'>Esta build não traz o texto do guia. "
                           "Abra o guia no site, selecione o texto (Ctrl+A pega a página toda), copie e "
                           "<a href='notas:colar'>cole as notas do autor aqui</a>. Elas aparecem nesta parte "
                           "e são traduzidas como as do Maxroll.</p>")
