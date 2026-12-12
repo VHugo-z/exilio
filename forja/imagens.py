@@ -246,4 +246,7 @@ def html_img(url, tam=32):
     arq = carregador().caminho(url) if url else None
     if not arq:
         return ""
-    return f"<img src='file:///{arq.replace(os.sep, '/')}' height='{tam}' style='vertical-align:middle'>"
+    # caminho codificado: pastas com ' ou & (ex.: "MY SFX'S", "Zeff&Jarvis") quebravam o <img>
+    from urllib.parse import quote
+    src = "file:///" + quote(os.path.abspath(arq).replace(os.sep, "/"), safe="/:")
+    return f'<img src="{src}" height="{tam}" style="vertical-align:middle">'
