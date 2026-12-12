@@ -13,9 +13,9 @@ from .base import PASTA_DADOS, gravar_json, ler_json
 R_NIVEL = re.compile(r"\] : (\S+) \(([^)]+)\) (?:is now level|chegou ao nível|agora está no nível|alcançou o nível|subiu para o nível)\s*(\d+)", re.I)
 R_GERANDO = re.compile(r'Generating level (\d+) area "([^"]+)"')
 R_ENTROU = re.compile(r"\[SCENE\] Set Source \[([^\]]+)\]|\] : (?:You have entered|Você entrou em|Você entrou na|Você entrou no)\s+(.+?)\.?\s*$", re.I)
-R_MORTE = re.compile(r"\] : (\S+) (?:has been slain|foi morto|foi morta|foi abatido|foi abatida)", re.I)
-R_ATIVO = re.compile(r"\] : (\S+) (?:has received|has lost|recebeu|perdeu) ", re.I)
-R_RECEBEU = re.compile(r"\] : (?:(\S+) (?:has received|recebeu)|You have received|Voc[êe] recebeu) (.+?)\s*$", re.I)
+R_MORTE = re.compile(r"\] : (?:Voc[êe]|You|(\S+)) (?:have been slain|has been slain|foi morto|foi morta|foi abatido|foi abatida)", re.I)
+R_ATIVO = re.compile(r"\] : (?!Voc[êe] |You )(\S+) (?:has received|has lost|recebeu|perdeu) ", re.I)
+R_RECEBEU = re.compile(r"\] : (?:(?!Voc[êe] |You )(\S+) (?:has received|recebeu)|You have received|Voc[êe] recebeu) (.+?)\s*$", re.I)
 # outros jogadores do grupo: o jogo só escreve isso para os outros, nunca para você
 R_GRUPO = re.compile(r"\] : (\S+) (?:has joined the area|has left the area|entrou na [áa]rea|saiu da [áa]rea)", re.I)
 R_PASSIVA = re.compile(r"Successfully (allocated|unallocated) passive skill id: ([^,\s]+)")
@@ -83,9 +83,9 @@ class Estado:
     outros: set = field(default_factory=set)         # nomes de outros jogadores vistos no grupo
 
     def de_outro(self, nome):
-        """Linha sobre um amigo do grupo (nível, morte, recompensa): não é personagem seu."""
-        return nome in self.outros and nome != self.personagem and not self.alocados.get(nome) \
-            and nome not in self.manuais
+        """Linha sobre um amigo do grupo (nível, morte, recompensa): não é personagem seu.
+        O jogo só escreve "entrou/saiu da área" sobre os outros jogadores, nunca sobre você."""
+        return nome in self.outros and nome not in self.manuais
 
     def nomes(self):
         return sorted(set(self.alocados) | set(self.classes) | set(self.niveis) | set(self.manuais), key=str.lower)
@@ -161,6 +161,13 @@ class LeitorLog:
             e.nivel = e.niveis.get(e.personagem, 0)
             e.area, e.area_id, e.nivel_area = mem.get("area", ""), mem.get("area_id", ""), mem.get("nivel_area", 0)
         self.pos = inicio
+        for d in (e.alocados, e.classes, e.niveis, e.areas, e.recompensas):
+            for falso in ("Você", "Voce", "You"):    # "Você foi morto" virava um personagem chamado "Você"
+                d.pop(falso, None)
+        if e.personagem in ("Você", "Voce", "You"):
+            e.personagem, e.classe, e.nivel = "", "", 0
+        for nome in list(e.outros):     # versões até 1.4.6 deixavam um amigo virar "personagem seu"
+            self._tirar_outro(nome)
         if inicio and precisa_outros:
             self._outros_antigos(inicio)
         if inicio and precisa_recompensas:
@@ -181,9 +188,24 @@ class LeitorLog:
                 if b"] : " in b and (m := R_GRUPO.search(b.decode("utf-8", "replace"))):
                     e.outros.add(m.group(1))
         for nome in list(e.outros):
-            if e.de_outro(nome):
-                for d in (e.alocados, e.classes, e.niveis, e.areas, e.recompensas):
-                    d.pop(nome, None)
+            self._tirar_outro(nome)
+
+    def _tirar_outro(self, nome):
+        """Um amigo do grupo tinha sido tomado por personagem seu (subiu de nível perto de você antes
+        de aparecer entrando na área): tira ele, e as passivas que você pegou nesse meio-tempo voltam para você."""
+        e = self.estado
+        if not e.de_outro(nome):
+            return
+        ids = e.alocados.get(nome) or set()
+        if nome == e.personagem:
+            e.personagem, e.classe, e.nivel, e.incerto = "", "", 0, True
+        if ids:
+            if e.personagem:
+                e.alocados.setdefault(e.personagem, set()).update(ids)
+            else:
+                e.pendentes.extend(["allocated", i] for i in sorted(ids) if ["allocated", i] not in e.pendentes)
+        for d in (e.alocados, e.classes, e.niveis, e.areas, e.recompensas):
+            d.pop(nome, None)
 
     def _recompensas_antigas(self, ate):
         """Versão anterior não guardava recompensas: relê o log só para elas (uma vez)."""
@@ -210,7 +232,7 @@ class LeitorLog:
                         self.estado.recompensas.pop(quem, None)   # personagem novo com o mesmo nome
                     niveis[quem] = nv
                 elif (m := R_MORTE.search(l)):
-                    quem = m.group(1)
+                    quem = m.group(1) or quem
                 if (m := R_RECEBEU.search(l)):
                     if m.group(1) and self.estado.de_outro(m.group(1)):
                         continue
@@ -352,11 +374,8 @@ class LeitorLog:
                     self.eventos.append(("passiva", m.group(2)))
             return
         if (m := R_GRUPO.search(l)):
-            if m.group(1) != e.personagem:
-                e.outros.add(m.group(1))
-                if e.de_outro(m.group(1)):     # se já tinha virado "personagem seu", tira
-                    for d in (e.alocados, e.classes, e.niveis, e.areas, e.recompensas):
-                        d.pop(m.group(1), None)
+            e.outros.add(m.group(1))
+            self._tirar_outro(m.group(1))     # se já tinha virado "personagem seu", tira
             return
         for rx in (R_NIVEL, R_MORTE, R_ATIVO, R_RECEBEU):
             if (m := rx.search(l)) and m.group(1) and e.de_outro(m.group(1)):
@@ -373,7 +392,8 @@ class LeitorLog:
                 self.eventos.append(("nivel", nv))
             return
         if (m := R_MORTE.search(l)):
-            self._trocar(m.group(1))
+            if m.group(1):
+                self._trocar(m.group(1))
             e.mortes_sessao += 1
             if not historico:
                 self.eventos.append(("morte", m.group(1)))
