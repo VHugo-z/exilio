@@ -236,12 +236,24 @@ class AbaArvore(QWidget):
         ativa = self.ctx.build_ativa(nome)
         if ativa:
             b, perfil, plano = ativa
-            _, tipo = self.ctx.escolha_build(nome)
+            ent, tipo = self.ctx.escolha_build(nome)
             self.prog = B.progresso(self.ctx.arvore, plano, pegos)
+            # etapa completa (Act 1 -> Act 2...): passa sozinho para a próxima árvore da build
+            while (tipo == "seguindo" and not self.planejar and self.prog["alvo"]
+                   and len(self.prog["feitos"]) >= len(self.prog["alvo"])):
+                i = min(ent.get("arvore", 0), len(perfil["arvores"]) - 1)
+                if i + 1 >= len(perfil["arvores"]):
+                    break
+                plano = perfil["arvores"][i + 1]
+                ent["arvore"] = i + 1
+                self.ctx.salvar_perfil()
+                self.prog = B.progresso(self.ctx.arvore, plano, pegos)
             alvo = set(self.prog["alvo"])
             self.visao.definir_atributos({k: v for k, v in self._atributos_do_plano(plano).items() if k in alvo})
             self.lb_build.setText(f"<span style='color:{tema.AZUL}'>{'Favorita' if tipo == 'favorita' else 'Seguindo'}:</span> "
-                                  f"<b>{html.escape(b['nome'])}</b> <span style='color:{tema.APAGADO}'>· {html.escape(perfil['nome'])}</span>")
+                                  f"<b>{html.escape(b['nome'])}</b> <span style='color:{tema.APAGADO}'>· {html.escape(perfil['nome'])}"
+                                  + (f" · {html.escape(plano['nome'])}" if len(perfil["arvores"]) > 1 and plano.get("nome") else "")
+                                  + "</span>")
             self.barra.setMaximum(max(1, len(self.prog["alvo"])))
             self.barra.setValue(len(self.prog["feitos"]))
             self.barra.show()

@@ -6,7 +6,7 @@ import threading
 import time
 
 APP_NOME = "Exílio"
-VERSAO = "1.4.7"
+VERSAO = "1.4.8"
 
 if getattr(sys, "frozen", False):
     PASTA_APP = os.path.dirname(sys.executable)
